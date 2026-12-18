@@ -15,11 +15,14 @@ public sealed class AgentCatalog(string filePath, ILogger<AgentCatalog> logger)
     private readonly object _lock = new();
     private readonly IDeserializer _deserializer = new DeserializerBuilder()
         .WithNamingConvention(CamelCaseNamingConvention.Instance)
+        .IgnoreUnmatchedProperties()
         .Build();
 
     private List<AgentProfile> _profiles = [];
     private DateTime _lastWriteUtc;
     private bool _loaded;
+
+    public string FilePath => filePath;
 
     public string? LastError { get; private set; }
 
@@ -36,6 +39,16 @@ public sealed class AgentCatalog(string filePath, ILogger<AgentCatalog> logger)
     {
         var normalized = (key ?? string.Empty).Trim().ToLowerInvariant();
         return GetAll().FirstOrDefault(p => string.Equals(p.Key, normalized, StringComparison.Ordinal));
+    }
+
+    /// <summary>强制重新加载名册文件（写入 agents.yaml 后立刻调用，避免同秒时间戳缓存）。</summary>
+    public void ReloadNow()
+    {
+        lock (_lock)
+        {
+            _loaded = false;
+        }
+        EnsureLoaded();
     }
 
     private void EnsureLoaded()
@@ -113,7 +126,11 @@ public sealed class AgentCatalog(string filePath, ILogger<AgentCatalog> logger)
                 entry.Enabled,
                 entry.Avatar ?? key,
                 string.IsNullOrWhiteSpace(entry.Tone) ? "cyan" : entry.Tone.Trim().ToLowerInvariant(),
-                entry.QuickPrompts ?? []));
+                entry.QuickPrompts ?? [],
+                string.IsNullOrWhiteSpace(entry.Category) ? "通用" : entry.Category.Trim(),
+                string.IsNullOrWhiteSpace(entry.Style) ? "专业" : entry.Style.Trim(),
+                entry.AutoLearnSkill,
+                entry.Builtin));
         }
 
         return profiles;

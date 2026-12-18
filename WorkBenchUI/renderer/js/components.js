@@ -219,7 +219,7 @@
   function modal(o = {}) {
     const overlay = document.createElement('div');
     overlay.className = 'overlay';
-    overlay.innerHTML = `<div class="modal" role="dialog" aria-modal="true">
+    overlay.innerHTML = `<div class="modal${o.cls ? ' ' + o.cls : ''}" role="dialog" aria-modal="true">
       <div class="modal-title">${o.title || ''}</div>
       ${o.desc ? `<div class="modal-desc">${o.desc}</div>` : ''}
       ${o.body ? `<div class="modal-body mt-16">${o.body}</div>` : ''}

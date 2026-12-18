@@ -139,12 +139,65 @@ export const CREDENTIALS = Object.freeze({
 
 /* ------------------------------ 运行模式 ------------------------------ */
 
+const rawMode = String(process.env.Z1688_MODE ?? '').trim().toLowerCase();
+
 /** 离线 mock：不启动 Chrome，用内置假数据完成协议/幂等/错误归一化自测 */
-export const MOCK_MODE = bool(process.env.MCP_1688_MOCK ?? process.env.Z1688_MOCK, false);
+export const MOCK_MODE =
+  rawMode === 'mock' || bool(process.env.MCP_1688_MOCK ?? process.env.Z1688_MOCK, false);
+
+export function normalizeTransport(raw) {
+  const v = String(raw == null || raw === '' ? 'extension' : raw)
+    .trim()
+    .toLowerCase();
+  if (v === 'ego' || v === 'ext' || v === 'extension') return 'extension';
+  if (v === 'playwright' || v === 'pw') return 'playwright';
+  if (v === 'auto') return 'auto';
+  throw new Error(`不支持的 Z1688_TRANSPORT=${raw}（可选：extension | playwright | auto）`);
+}
+
+function nonNegInt(v, def) {
+  const n = Number.parseInt(v ?? '', 10);
+  return Number.isFinite(n) && n >= 0 ? n : def;
+}
+
+export const EXTENSION = Object.freeze({
+  wsPath: process.env.Z1688_WS_PATH || '/ws',
+  helloTimeoutMs: int(process.env.Z1688_WS_HELLO_TIMEOUT_MS, 5_000),
+  heartbeatMs: int(process.env.Z1688_WS_HEARTBEAT_MS, 15_000),
+  idleTimeoutMs: int(process.env.Z1688_WS_IDLE_TIMEOUT_MS, 45_000),
+  maxFrameBytes: int(process.env.Z1688_WS_MAX_FRAME_BYTES, 16 * 1024 * 1024),
+  defaultTimeoutMs: int(process.env.Z1688_WS_CMD_TIMEOUT_MS, 45_000),
+  pageCooldownMs: nonNegInt(process.env.Z1688_PAGE_COOLDOWN_MS, 12_000),
+  extensionDir: path.join(ROOT, 'extension'),
+});
+
+export const TRANSPORT = Object.freeze({
+  mode: normalizeTransport(process.env.Z1688_TRANSPORT),
+  ...EXTENSION,
+});
+
+function parseDirList(raw) {
+  if (!raw) return [];
+  return String(raw)
+    .split(/[,;]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+const configuredUploadDirs = parseDirList(process.env.Z1688_UPLOAD_DIRS);
+export const UPLOAD_DIRS = Object.freeze(
+  configuredUploadDirs.length > 0
+    ? configuredUploadDirs
+    : [
+        path.join(DATA_DIR, 'uploads'),
+        path.join(DATA_DIR, 'image-cache'),
+        path.join(os.tmpdir(), 'mcp-1688-images'),
+      ],
+);
 
 /** 限流：单进程最大并发（meta.describe 会如实上报） */
 export const LIMITS = Object.freeze({
   maxConcurrency: int(process.env.MCP_MAX_CONCURRENCY, 4),
   /** 工具默认超时（毫秒），超时按 50001 归一化 */
-  toolTimeoutMs: int(process.env.MCP_TOOL_TIMEOUT_MS, 60_000),
+  toolTimeoutMs: int(process.env.MCP_TOOL_TIMEOUT_MS, 120_000),
 });

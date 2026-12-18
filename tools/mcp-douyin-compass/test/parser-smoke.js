@@ -19,6 +19,7 @@ const path = require('path');
 
 const parser = require('../server/parser');
 const dsl = require('../server/filter-dsl');
+const compass = require('../server/compass');
 
 let passed = 0;
 const failures = [];
@@ -217,6 +218,79 @@ check('describeFields 输出可供 UI 的桶清单', () => {
   assert.strictEqual(fields.length, 4);
   assert(fields.every((f) => Array.isArray(f.bins) && f.bins.length));
   assert(fields.some((f) => f.value === 'product_click_pay_cnt_ratio' && f.type === 'ratio'));
+});
+
+check('extractImage 兼容 cover/img/// 协议与浅层递归字段', () => {
+  const out = parser.$$('实时爆品挖掘榜', {
+    data: {
+      list: [
+        { title: '商品A', cover_url: '//p3-aio.ecombdimg.com/obj/a.jpg', price: 7900 },
+        { title: '商品B', extra: { media: { thumb: 'https://p9-aio.ecombdimg.com/obj/b.webp' } } }
+      ]
+    }
+  });
+  assert.strictEqual(out.items[0].imageUrl, 'https://p3-aio.ecombdimg.com/obj/a.jpg');
+  assert.strictEqual(out.items[0].priceSuggestedCents, 7900);
+  assert.strictEqual(out.items[1].imageUrl, 'https://p9-aio.ecombdimg.com/obj/b.webp');
+});
+
+check('pricesFromDom 优先按标题互为子串对齐（不被错位下标覆盖）', () => {
+  const items = [
+    { title: '【加绒防水】雪纳瑞宠物防脏裤', imageUrl: null, priceMinCents: null, priceSuggestedCents: null, priceMaxCents: null },
+    { title: '新款秋冬保暖蕾丝公主风打底衫', imageUrl: null, priceMinCents: null, priceSuggestedCents: null, priceMaxCents: null }
+  ];
+  const merged = parser.pricesFromDom(items, {
+    rows: [
+      { index: 0, title: '广告占位行', imageUrl: 'https://x.test/ad.jpg', price: { min: 100, suggested: 100, isRange: false } },
+      { index: 1, title: '【加绒防水】雪纳瑞宠物防脏裤...', imageUrl: '//p3-aio.ecombdimg.com/obj/pet-pants.jpg', price: { min: 7900, suggested: 7900, isRange: false } }
+    ]
+  });
+  assert.strictEqual(merged[0].imageUrl, 'https://p3-aio.ecombdimg.com/obj/pet-pants.jpg');
+  assert.strictEqual(merged[0].priceSuggestedCents, 7900);
+});
+
+check('rankOffset 跨页连续编号（$$ / parseWordRank / parseWordProducts）', () => {
+  const rankPage2 = parser.$$('总榜', totalRank, { rankOffset: 20 });
+  assert.strictEqual(rankPage2.items[0].rank, 21);
+  assert.strictEqual(rankPage2.items[1].rank, 22);
+  const wordsPage2 = parser.parseWordRank(fixture('word-rank.json'), { rankOffset: 10 });
+  assert.strictEqual(wordsPage2.items[0].rank, 11);
+  assert.strictEqual(wordsPage2.items[1].rank, 12);
+  const wpPage2 = parser.parseWordProducts(fixture('word-products.json'), '加绒卫衣', { rankOffset: 30 });
+  assert.strictEqual(wpPage2.items[0].rank, 31);
+  assert.strictEqual(wpPage2.items[1].rank, 32);
+});
+
+check('compass.summarize 默认 200 条、支持 limit/topLimit 优先级与边界钳制', () => {
+  const items = Array.from({ length: 250 }, (_, i) => ({
+    rank: i + 1,
+    productId: `p-${i + 1}`,
+    title: `商品-${i + 1}`,
+    priceMinCents: 1000 + i
+  }));
+  const def = compass.summarize(items);
+  assert.strictEqual(def.total, 250);
+  assert.strictEqual(def.top.length, 200);
+  assert.strictEqual(def.topLimit, 200);
+  assert.strictEqual(def.truncated, true);
+
+  const full = compass.summarize(items, {}, { limit: 250 });
+  assert.strictEqual(full.top.length, 250);
+  assert.strictEqual(full.topLimit, 250);
+  assert.strictEqual(full.truncated, false);
+
+  const legacy = compass.summarize(items, {}, { topLimit: 20 });
+  assert.strictEqual(legacy.top.length, 20);
+  assert.strictEqual(legacy.topLimit, 20);
+  assert.strictEqual(legacy.truncated, true);
+
+  const pref = compass.summarize(items, {}, { limit: 25, topLimit: 50 });
+  assert.strictEqual(pref.top.length, 25);
+  assert.strictEqual(pref.topLimit, 25);
+
+  assert.strictEqual(compass.resolveTopLimit({ limit: 0 }), 1);
+  assert.strictEqual(compass.resolveTopLimit({ limit: 9999 }), 1000);
+  assert.strictEqual(compass.resolveTopLimit({}), 200);
 });
 
 console.log(`\n[parser-smoke] ${passed} passed, ${failures.length} failed`);

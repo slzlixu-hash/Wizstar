@@ -26,6 +26,8 @@ let loginWindow = null;
 let mainWindow = null;
 /** @type {BrowserWindow | null} */
 let commanderWindow = null;
+/** 通用 Agent 操作窗口：agentKey -> BrowserWindow（scout / sourcing / ...）。 */
+const agentOpsWindows = new Map();
 /** 当前登录用户（由 /api/auth/login 返回；令牌只在主进程内存里） */
 let currentUser = null;
 
@@ -142,14 +144,65 @@ function createCommanderWindow() {
 
   commanderWindow.on('closed', () => {
     commanderWindow = null;
-    // 返回主界面：指挥官窗口关闭后恢复主窗口
-    if (mainWindow && !mainWindow.isDestroyed()) {
+    // 其他独立操作窗口都关闭后，再恢复主窗口
+    if (agentOpsWindows.size === 0 && mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.show();
       mainWindow.focus();
     }
   });
 
   return commanderWindow;
+}
+
+/**
+ * 通用 Agent 操作界面：agent-ops.html?agent=scout。
+ * 复用指挥官界面的布局，身份 / 模型 / 记忆 / Skill / MCP 工具切片按 agentKey 独立。
+ */
+function createAgentOpsWindow(agentKey) {
+  const key = String(agentKey || '').trim().toLowerCase();
+  if (!key || key === 'commander') {
+    return createCommanderWindow();
+  }
+
+  const existing = agentOpsWindows.get(key);
+  if (existing && !existing.isDestroyed()) {
+    existing.show();
+    existing.focus();
+    return existing;
+  }
+
+  const names = { scout: '选品专家', sourcing: '供应链专家', creative: '内容创作', publisher: '上架专家', analyst: '数据分析师' };
+  const label = names[key] || key;
+  const win = new BrowserWindow({
+    ...BASE_WINDOW_OPTIONS,
+    width: 1680,
+    height: 980,
+    minWidth: 1200,
+    minHeight: 760,
+    title: `AgentWorkBench · ${label}操作界面`,
+    icon: APP_ICON,
+  });
+
+  win.loadFile(path.join(RENDERER_DIR, 'agent-ops.html'), { query: { agent: key } });
+  agentOpsWindows.set(key, win);
+
+  win.once('ready-to-show', () => {
+    if (!win.isDestroyed()) {
+      win.show();
+      win.focus();
+    }
+  });
+
+  win.on('closed', () => {
+    agentOpsWindows.delete(key);
+    // 所有独立操作窗口都关闭后恢复主窗口
+    if (!commanderWindow && agentOpsWindows.size === 0 && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+
+  return win;
 }
 
 function windowFromEvent(event) {
@@ -286,21 +339,27 @@ ipcMain.handle('auth:switch', () => {
   return { ok: true };
 });
 
-/** 打开指挥官管理界面（独立窗口，铺满整个界面；主窗口先隐藏）。 */
-ipcMain.on('win:open-commander', () => {
-  createCommanderWindow();
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.hide();
-  }
-});
-
-/** 指挥官窗口请求主窗口跳转（如「模型配置」→ 系统设置）。 */
-ipcMain.on('main:navigate', (_event, hash) => {
+/** 让主窗口跳到指定 hash（带参数也原样转发），不创建任何新窗口。 */
+function navigateMainTo(hash) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
   mainWindow.webContents.send('main:navigate', String(hash || '#/dashboard'));
+}
+
+/** 旧入口兼容：一律切到主窗口内嵌的 Agent 操作界面，不再弹出独立窗口。 */
+ipcMain.on('win:open-commander', () => {
+  navigateMainTo('#/agent-ops?agent=commander');
+});
+
+ipcMain.on('win:open-agent-ops', (_event, agentKey) => {
+  navigateMainTo('#/agent-ops?agent=' + encodeURIComponent(String(agentKey || 'commander')));
+});
+
+/** 指挥官界面请求主窗口跳转（如「模型配置」→ 系统设置）。 */
+ipcMain.on('main:navigate', (_event, hash) => {
+  navigateMainTo(String(hash || '#/dashboard'));
 });
 
 /** 退出系统：直接关闭应用。 */

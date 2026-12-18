@@ -10,8 +10,8 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "node --env-file-if-exists=.env src/index.js",
-    "test": "node --test test/unit/auth.test.mjs test/unit/credentials.test.mjs test/unit/ledger.test.mjs test/unit/supplier-filters.test.mjs test/http-contract.test.mjs",
-    "test:unit": "node --test test/unit/auth.test.mjs test/unit/credentials.test.mjs test/unit/ledger.test.mjs test/unit/supplier-filters.test.mjs",
+    "test": "node --test test/unit/auth.test.mjs test/unit/credentials.test.mjs test/unit/ledger.test.mjs test/unit/supplier-filters.test.mjs test/unit/offer-parser.test.mjs test/unit/real-adapter.test.mjs test/unit/browser-search-login.test.mjs test/unit/ws-bridge.test.mjs test/unit/transport.test.mjs test/unit/image-search.test.mjs test/unit/extension-background.test.mjs test/unit/extension-content.test.mjs test/unit/extension-e2e.test.mjs test/http-contract.test.mjs",
+    "test:unit": "node --test test/unit/auth.test.mjs test/unit/credentials.test.mjs test/unit/ledger.test.mjs test/unit/supplier-filters.test.mjs test/unit/offer-parser.test.mjs test/unit/real-adapter.test.mjs test/unit/browser-search-login.test.mjs test/unit/ws-bridge.test.mjs test/unit/transport.test.mjs test/unit/image-search.test.mjs test/unit/extension-background.test.mjs test/unit/extension-content.test.mjs test/unit/extension-e2e.test.mjs",
     "sign": "node scripts/sign.mjs"
   },
   "engines": {

@@ -1,0 +1,28 @@
+{
+  "name": "mcp-weixin-shop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "微信小店（商家自研模式）独立 MCP 服务：288 个官方 OpenAPI + 9 个语义工具 + 3 个元工具",
+  "type": "module",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "test": "node --test test/*.test.js",
+    "smoke": "python smoke/smoke_test.py"
+  },
+  "files": [
+    "src",
+    "Catalog/operations.json"
+  ],
+  "keywords": [
+    "mcp",
+    "wechat",
+    "weixin-shop",
+    "model-context-protocol"
+  ],
+  "license": "UNLICENSED"
+}

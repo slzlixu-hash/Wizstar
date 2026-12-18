@@ -19,7 +19,8 @@ public sealed record AgentRunOptions(
     string Message,
     IReadOnlyList<AgentAttachment>? Attachments = null,
     IReadOnlyList<string>? Tags = null,
-    string? SkillKey = null);
+    string? SkillKey = null,
+    bool FromPipeline = false);
 
 /// <summary>一次 Agent 运行的完整结果（SSE done 事件与 JSON 响应共用）。</summary>
 public sealed record AgentRunResult(
@@ -79,7 +80,10 @@ public sealed class AgentRunner(
     IAgentContextProvider? contextProvider = null,
     SkillCatalog? skillCatalog = null,
     IAuditTrail? auditTrail = null,
-    AgentMcpPolicyStore? mcpPolicyStore = null)
+    AgentMcpPolicyStore? mcpPolicyStore = null,
+    ResultSpillStore? spillStore = null,
+    int? recentToolTurnsToKeep = null,
+    WorkingMemoryStore? workingMemoryStore = null)
 {
     public async Task<AgentRunResult> RunAsync(AgentRunOptions options, CancellationToken cancellationToken = default)
     {
@@ -108,7 +112,7 @@ public sealed class AgentRunner(
     // ---------------------------------------------------------------- 执行核心
 
     /// <summary>解析并校验本次运行指定的 Skill：必须存在、启用且绑定当前 Agent。</summary>
-    private SkillDefinition? ResolveSkill(string agentKey, string? skillKey)
+    private SkillDefinition? ResolveSkill(string agentKey, string? skillKey, bool fromPipeline)
     {
         if (string.IsNullOrWhiteSpace(skillKey))
         {
@@ -124,11 +128,18 @@ public sealed class AgentRunner(
         {
             throw ApiException.Validation($"Skill 已停用: {skillKey}");
         }
-        if (!SkillRules.AllowsChat(skill.TriggerMode))
+        if (fromPipeline)
+        {
+            if (!SkillRules.AllowsAuto(skill.TriggerMode))
+            {
+                throw ApiException.Validation($"Skill {skillKey} 仅支持对话触发，不能在自动管线中运行");
+            }
+        }
+        else if (!SkillRules.AllowsChat(skill.TriggerMode))
         {
             throw ApiException.Validation($"Skill {skillKey} 仅支持自动管线触发，不能通过 Chat 调用");
         }
-        if (!string.Equals(skill.Agent, agentKey, StringComparison.OrdinalIgnoreCase))
+        if (!SkillRules.AppliesToAgent(skill, agentKey))
         {
             throw ApiException.Validation($"Skill {skillKey} 绑定给 {skill.Agent}，不能由 {agentKey} 执行");
         }
@@ -144,7 +155,7 @@ public sealed class AgentRunner(
         var conversationId = conversations.NormalizeConversationId(options.ConversationId);
         var input = ComposeInput(options.Message, options.Attachments);
         var handle = chatProvider.Get(profile.Key);
-        var skill = ResolveSkill(profile.Key, options.SkillKey);
+        var skill = ResolveSkill(profile.Key, options.SkillKey, options.FromPipeline);
 
         // ① 长期记忆 / 知识库：按 Agent 独立加载（失败不阻断对话，只是不注入）
         var contextBlock = AgentContextBlock.Empty;
@@ -165,42 +176,80 @@ public sealed class AgentRunner(
             }
         }
 
-        // ② 装配：按授权清单全量装配；若指定 Skill，再按 allowed_tools 精确切片
-        var registered = registry.ResolveForAgent(profile);
-        // 管理界面保存的「Agent × MCP 服务」精确切片：只覆盖该服务的工具，
-        // 未配置切片的服务仍沿用 agents.yaml 的通配授权；内置工具不受影响。
-        if (mcpPolicyStore is not null && mcpPolicyStore.HasAgentPolicy(profile.Key))
-        {
-            registered = registered
-                .Where(t => mcpPolicyStore.Allows(profile.Key, t.Descriptor.ServerId, t.Descriptor.Name))
-                .ToList();
-        }
+        // ② 装配：按授权清单 + 精确切片装配；若指定 Skill，再按 allowed_tools 精确切片
+        var registered = registry.ResolveForAgent(profile, policyOverride: mcpPolicyStore).ToList();
         if (skill is not null)
         {
             registered = registered
                 .Where(t => ToolRegistry.IsAllowed(skill.AllowedTools, t.Descriptor))
                 .ToList();
         }
+
+        // 若当前 Agent 对某个服务仅持有少量延迟工具（<=8）或未装配 search/load 按需发现工具（且 <=16），
+        // 直接在本次运行中提升为首轮可用，避免轻量专家因缺少检索工具而无法调用。
+        var hasOnDemandDiscovery = registered.Any(t =>
+            string.Equals(t.Descriptor.ServerId, BuiltinToolsProvider.ServerId, StringComparison.Ordinal)
+            && string.Equals(t.Descriptor.Name, BuiltinToolsProvider.SearchToolsToolName, StringComparison.Ordinal))
+            && registered.Any(t =>
+                string.Equals(t.Descriptor.ServerId, BuiltinToolsProvider.ServerId, StringComparison.Ordinal)
+                && string.Equals(t.Descriptor.Name, BuiltinToolsProvider.LoadToolsToolName, StringComparison.Ordinal));
+
+        var promoteServers = registered
+            .Where(t => t.Descriptor.Deferred)
+            .GroupBy(t => t.Descriptor.ServerId, StringComparer.Ordinal)
+            .Where(g => g.Count() <= 8 || (!hasOnDemandDiscovery && g.Count() <= 16))
+            .Select(g => g.Key)
+            .ToHashSet(StringComparer.Ordinal);
+
+        if (promoteServers.Count > 0)
+        {
+            registered = registered
+                .Select(t => t.Descriptor.Deferred && promoteServers.Contains(t.Descriptor.ServerId)
+                    ? t with { Descriptor = t.Descriptor with { Deferred = false } }
+                    : t)
+                .ToList();
+        }
         var functions = new List<AIFunction>();
         var step = 0;
         var trace = new List<ToolTraceItem>();
+        var extraApprovals = new List<Guid>();
 
-        foreach (var tool in registered)
+        var maxResultChars = chatProvider.GetEffectiveMaxResultChars(profile.Key);
+        AIFunction BuildToolFunction(RegisteredTool tool)
         {
-            functions.Add(new WizstarToolFunction(
+            var disableSpill = string.Equals(tool.Descriptor.ServerId, BuiltinToolsProvider.ServerId, StringComparison.Ordinal)
+                && string.Equals(tool.Descriptor.Name, BuiltinToolsProvider.QueryResultToolName, StringComparison.Ordinal);
+            return new WizstarToolFunction(
                 tool.ModelName,
                 tool.Descriptor.Description,
                 tool.Descriptor.InputSchemaJson,
                 (arguments, ct) => InvokeAndTraceAsync(
-                    tool, arguments, profile.Key, conversationId, ++step, profile.MaxSteps, trace, ct)));
+                    tool, arguments, profile.Key, conversationId, ++step, profile.MaxSteps, trace, extraApprovals, ct),
+                maxResultChars,
+                spillStore,
+                disableSpill);
+        }
+
+        var eagerTools = registered.Where(t => !t.Descriptor.Deferred).ToList();
+        foreach (var tool in eagerTools)
+        {
+            functions.Add(BuildToolFunction(tool));
         }
 
         events.Add(new AgentRunEvent.Meta(
             profile.Key, conversationId, handle.Mode, handle.Reason,
             functions.Count, handle.Model, skill?.Code));
 
-        // ② 工具循环
-        var invoker = new FunctionInvokingChatClient(handle.Client, loggerFactory, null)
+        // ② 工具循环：自动折叠较早轮次的 Tool 响应 + 协同注入会话工作记忆 + 支持委派直通交付
+        var activeWorkingMemory = workingMemoryStore ?? WorkingMemoryStore.SharedFallback;
+        var keepToolTurns = recentToolTurnsToKeep ?? chatProvider.GetEffectiveRecentToolTurnsToKeep(profile.Key);
+        var passthroughSession = new DelegationPassthroughSession();
+        IChatClient foldingClient = new ToolResultFoldingChatClient(
+            handle.Client,
+            keepToolTurns,
+            () => activeWorkingMemory.FormatPromptBlock(conversationId));
+        IChatClient effectiveClient = new DelegationPassthroughChatClient(foldingClient, passthroughSession);
+        var invoker = new FunctionInvokingChatClient(effectiveClient, loggerFactory, null)
         {
             // 步数预算在 WizstarToolFunction 调用链内精确控制，这里多给 2 轮余量
             //（模型可能还有一次「不要工具直接答」的回合），防止无限往返
@@ -212,14 +261,36 @@ public sealed class AgentRunner(
             TerminateOnUnknownCalls = false
         };
 
+        var chatOptions = new ChatOptions
+        {
+            Tools = functions.Cast<AITool>().ToList(),
+            AllowMultipleToolCalls = true,
+            MaxOutputTokens = skill?.MaxOutputTokens ?? 2048,
+            Temperature = skill is null ? null : (float)skill.Temperature
+        };
+
+        var deferredSession = new DeferredToolSession(registered, chatOptions.Tools, BuildToolFunction);
+
         var history = conversations.GetHistory(conversationId, profile.Key);
-        // System 恒在最前（不进历史存储）；Skill SOP 作为第二层 system，上下文紧随其后
+        // System 恒在最前（不进历史存储）；风格约束 + Skill SOP 作为第二层 system，上下文紧随其后
         var systemPrompt = profile.SystemPrompt;
+        if (!string.IsNullOrWhiteSpace(profile.Style))
+        {
+            systemPrompt = systemPrompt + $"\n\n【沟通风格】请始终保持「{profile.Style}」的表达风格与语气。";
+        }
         if (skill is not null)
         {
             systemPrompt = systemPrompt
                 + "\n\n【当前 Skill SOP · " + skill.Name + "（" + skill.Code + "）】\n"
                 + skill.Prompt;
+        }
+        if (deferredSession.BuildCatalogPromptHint() is { } catalogHint)
+        {
+            systemPrompt = systemPrompt + "\n\n" + catalogHint;
+        }
+        if (activeWorkingMemory.FormatPromptBlock(conversationId) is { } workingMemoryBlock)
+        {
+            systemPrompt = systemPrompt + "\n\n" + workingMemoryBlock;
         }
         var messages = new List<ChatMessage> { new(ChatRole.System, systemPrompt) };
         var contextMessage = contextBlock.ToSystemMessage();
@@ -230,14 +301,6 @@ public sealed class AgentRunner(
         messages.AddRange(history);
         messages.Add(new ChatMessage(ChatRole.User, input));
 
-        var chatOptions = new ChatOptions
-        {
-            Tools = functions.Cast<AITool>().ToList(),
-            AllowMultipleToolCalls = true,
-            MaxOutputTokens = skill?.MaxOutputTokens ?? 2048,
-            Temperature = skill is null ? null : (float)skill.Temperature
-        };
-
         var stopwatch = Stopwatch.StartNew();
         var outputBuilder = new System.Text.StringBuilder();
         string status;
@@ -245,6 +308,8 @@ public sealed class AgentRunner(
 
         try
         {
+            using var _ = DeferredToolSession.Push(deferredSession);
+            using var __ = DelegationPassthroughSession.Push(passthroughSession);
             await foreach (var update in invoker
                 .GetStreamingResponseAsync(messages, chatOptions, cancellationToken)
                 .ConfigureAwait(false))
@@ -314,12 +379,13 @@ public sealed class AgentRunner(
         var pending = trace
             .Where(t => string.Equals(t.Status, "pending_approval", StringComparison.Ordinal) && t.ApprovalId is not null)
             .Select(t => t.ApprovalId!.Value)
+            .Concat(extraApprovals)
             .Distinct()
             .ToList();
 
         events.Add(new AgentRunEvent.Done(new AgentRunResult(
             profile.Key, conversationId, handle.Mode, status, outputBuilder.ToString().Trim(),
-            trace, pending, functions.Count, stopwatch.ElapsedMilliseconds, message,
+            trace, pending, chatOptions.Tools.Count, stopwatch.ElapsedMilliseconds, message,
             contextBlock.TotalChars, contextBlock.Truncated,
             contextBlock.MemoryIds.Count, contextBlock.KnowledgeIds.Count, handle.Model, skill?.Code)));
     }
@@ -327,12 +393,13 @@ public sealed class AgentRunner(
     private async Task<string> InvokeAndTraceAsync(
         RegisteredTool tool, JsonElement arguments,
         string agentKey, string conversationId, int step, int maxSteps,
-        List<ToolTraceItem> trace, CancellationToken ct)
+        List<ToolTraceItem> trace, List<Guid> extraApprovals, CancellationToken ct)
     {
         var stopwatch = Stopwatch.StartNew();
         var traceId = conversationId; // Phase 0 用 conversationId 兼作 traceId
         var risk = RiskClassifier.Classify(tool.Descriptor);
         var context = new ToolContext(agentKey, traceId, conversationId, DryRun: false);
+        DelegationPassthroughSession.Current?.RecordToolInvocation();
 
         // 步数预算硬闸：超预算不再执行，回给模型一段结构化说明促其收敛（不静默截断）
         if (step > maxSteps)
@@ -385,6 +452,17 @@ public sealed class AgentRunner(
                     && idNode.TryGetGuid(out var approvalGuid))
                 {
                     approvalId = approvalGuid;
+                }
+                if (data.TryGetProperty("pendingApprovalIds", out var idsNode)
+                    && idsNode.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var entry in idsNode.EnumerateArray())
+                    {
+                        if (entry.TryGetGuid(out var extraGuid))
+                        {
+                            extraApprovals.Add(extraGuid);
+                        }
+                    }
                 }
             }
         }

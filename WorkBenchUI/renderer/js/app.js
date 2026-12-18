@@ -88,6 +88,22 @@
     const endpoint = document.getElementById('titlebar-endpoint');
     if (endpoint) endpoint.textContent = data.app.endpoint;
 
+    // 侧边栏折叠/展开（草稿默认是窄图标轨道，点顶部汉堡展开显示文字）
+    const sidebar = document.querySelector('.sidebar');
+    const brandMenu = document.getElementById('brand-menu');
+    if (brandMenu) {
+      brandMenu.innerHTML = WB.icon('list', 16);
+      const restore = localStorage.getItem('wb.sidebar.expanded') === '1';
+      if (sidebar && restore) sidebar.classList.add('is-expanded');
+      brandMenu.setAttribute('aria-expanded', restore ? 'true' : 'false');
+      brandMenu.addEventListener('click', () => {
+        if (!sidebar) return;
+        const expanded = sidebar.classList.toggle('is-expanded');
+        brandMenu.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        try { localStorage.setItem('wb.sidebar.expanded', expanded ? '1' : '0'); } catch (_) { /* 忽略 */ }
+      });
+    }
+
     const controls = document.querySelectorAll('.window-controls [data-win]');
     const icons = { minimize: 'minus', maximize: 'maximize', close: 'close' };
     controls.forEach((b) => {
@@ -140,13 +156,21 @@
     return WB.pages[id] ? id : DEFAULT_PAGE;
   }
 
+  /** 支持带参数的 hash（如 agent-ops?agent=scout），参数原样保留以便页面读取。 */
   function go(id) {
-    if (!WB.pages[id]) return;
-    if (currentId() === id && location.hash.endsWith(id)) {
+    const raw = String(id || '').replace(/^#\/?/, '');
+    const pure = raw.split('?')[0];
+    if (!WB.pages[pure]) {
+      // 路由 key 与页面注册 key 不一致时给明确反馈，禁止「点了没反应」
+      try { ui.toast('页面未注册：' + pure, 'warn'); } catch (_) { /* 忽略 */ }
+      return;
+    }
+    const hash = '#/' + raw;
+    if (location.hash === hash) {
       render();
       return;
     }
-    location.hash = `#/${id}`;
+    location.hash = hash;
   }
   WB.go = go;
 
@@ -158,9 +182,10 @@
       return;
     }
 
-    // 导航高亮
+    // 导航高亮：内嵌页可声明归属菜单（如 agent-ops 归到 Agent）
+    const navId = page.navId || id;
     document.querySelectorAll('[data-nav]').forEach((el) => {
-      el.classList.toggle('active', el.dataset.nav === id);
+      el.classList.toggle('active', el.dataset.nav === navId);
     });
 
     document.title = `AgentWorkBench · ${page.title || '运营控制台'}`;
@@ -168,6 +193,12 @@
     // 数据层只有三种状态：loading / live / offline。非 live 时不渲染业务数据，
     // 避免出现「接口没返回但界面像有数据」的假象（无演示兜底）。
     const source = (data.app && data.app.source) || 'loading';
+
+    // 全幅内嵌页（Agent 操作界面）：页面头由它自己的草稿顶栏承担，主窗口不叠一层
+    const fullBleed = page.fullBleed === true && source === 'live';
+    headerEl.hidden = fullBleed;
+    bodyEl.classList.toggle('is-fullbleed', fullBleed);
+
     if (source === 'offline') {
       renderOffline(page);
       return;
@@ -177,7 +208,8 @@
       return;
     }
 
-    paintHeader(page, page.actions);
+    if (fullBleed) headerEl.innerHTML = '';
+    else paintHeader(page, page.actions);
 
     const ctx = {
       data,
@@ -330,11 +362,12 @@
   window.addEventListener('hashchange', render);
 
   /* ------------------------------ 启动 ------------------------------ */
-  // 其他窗口（指挥官界面）请求主窗口跳转
+  // 主进程 / 兼容入口请求跳转（可能带 ?agent=xxx 参数，不能丢）
   if (window.workbench && typeof window.workbench.onMainNavigate === 'function') {
     window.workbench.onMainNavigate((hash) => {
-      const id = String(hash || '').replace(/^#\/?/, '');
-      if (id && WB.pages[id]) go(id);
+      const raw = String(hash || '').replace(/^#\/?/, '').trim() || 'dashboard';
+      const id = raw.split('?')[0];
+      if (WB.pages && WB.pages[id]) go(raw);
     });
   }
 

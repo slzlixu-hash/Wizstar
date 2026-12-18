@@ -29,7 +29,19 @@ public static class RiskClassifier
 
     /// <summary>只读无副作用：直接放行，免审批。</summary>
     private static readonly string[] ReadPrefixes =
-        ["get_", "query_", "search_", "list_", "fetch_", "count_", "meta."];
+        ["get_", "query_", "search_", "list_", "fetch_", "count_", "load_", "compare_", "filter_", "check_", "meta."];
+
+    /// <summary>点分工具名（如 shop.product.getproduct）叶子段的不可逆动词前缀。</summary>
+    private static readonly string[] DottedIrreversibleLeafPrefixes =
+        ["delete", "delcover", "delisting", "cancel", "refund", "withdraw", "reject", "close", "clear", "stop", "listingproduct", "refuse", "approve", "remove", "ewaybill_cancel", "ewaybill_del", "dropship_cancel", "v3_wxa_del", "submitwithdraw"];
+
+    /// <summary>点分工具名叶子段的可逆写动词前缀。</summary>
+    private static readonly string[] DottedWriteLeafPrefixes =
+        ["add", "create", "update", "upd", "save", "set", "modify", "bind", "unbind", "upload", "send", "edit", "apply", "handle", "batchadd", "accept", "change", "invite", "register", "print", "gen"];
+
+    /// <summary>点分工具名叶子段的只读动词前缀。</summary>
+    private static readonly string[] DottedReadLeafPrefixes =
+        ["get", "list", "search", "query", "fetch", "count", "compare", "filter", "check_login", "detail", "sku_model", "image_search", "profile", "ecget", "eccheck", "batchget", "ewaybill_get", "product_classify", "productbrandrecommend", "categoryprecheck", "mmecapi_basicinfo", "mmecapi_get", "callbackcheck", "decodesensitiveinfo", "dropship_get", "dropship_list", "dropship_search", "supplyorder_get", "supplyorder_list", "supplyorder_search", "v3_get", "v3_wxa_get", "video_get", "shop_get_", "privatenumberget", "pullshop", "externalproductmapping"];
 
     /// <summary>严重度排序，用于「只升不降」合并。</summary>
     private static int Severity(string risk) => risk switch
@@ -70,28 +82,67 @@ public static class RiskClassifier
     private static string InferByVerb(string toolName)
     {
         var name = (toolName ?? string.Empty).Trim().ToLowerInvariant();
+        var dotIndex = name.LastIndexOf('.');
+        var isDotted = dotIndex >= 0;
+        var leaf = isDotted ? name[(dotIndex + 1)..] : name;
 
         foreach (var prefix in IrreversiblePrefixes)
         {
-            if (name.StartsWith(prefix, StringComparison.Ordinal))
+            if (name.StartsWith(prefix, StringComparison.Ordinal)
+                || (isDotted && leaf.StartsWith(prefix, StringComparison.Ordinal)))
             {
                 return RiskLevels.Irreversible;
             }
         }
 
+        if (isDotted)
+        {
+            foreach (var prefix in DottedIrreversibleLeafPrefixes)
+            {
+                if (leaf.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    return RiskLevels.Irreversible;
+                }
+            }
+        }
+
         foreach (var prefix in WritePrefixes)
         {
-            if (name.StartsWith(prefix, StringComparison.Ordinal))
+            if (name.StartsWith(prefix, StringComparison.Ordinal)
+                || (isDotted && leaf.StartsWith(prefix, StringComparison.Ordinal)))
             {
                 return RiskLevels.Write;
             }
         }
 
+        if (isDotted)
+        {
+            foreach (var prefix in DottedWriteLeafPrefixes)
+            {
+                if (leaf.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    return RiskLevels.Write;
+                }
+            }
+        }
+
         foreach (var prefix in ReadPrefixes)
         {
-            if (name.StartsWith(prefix, StringComparison.Ordinal))
+            if (name.StartsWith(prefix, StringComparison.Ordinal)
+                || (isDotted && leaf.StartsWith(prefix, StringComparison.Ordinal)))
             {
                 return RiskLevels.Read;
+            }
+        }
+
+        if (isDotted)
+        {
+            foreach (var prefix in DottedReadLeafPrefixes)
+            {
+                if (leaf.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    return RiskLevels.Read;
+                }
             }
         }
 

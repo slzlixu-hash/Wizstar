@@ -37,7 +37,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="spec_name")]           
+           [SugarColumn(ColumnName="spec_name", Length=128)]           
            public string SpecName {get;set;}
 
            /// <summary>
@@ -45,7 +45,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="sku_code")]           
+           [SugarColumn(ColumnName="sku_code", Length=64, IsNullable=true)]           
            public string SkuCode {get;set;}
 
            /// <summary>
@@ -53,7 +53,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="source_sku_id")]           
+           [SugarColumn(ColumnName="source_sku_id", Length=64, IsNullable=true)]           
            public string SourceSkuId {get;set;}
 
            /// <summary>
@@ -61,7 +61,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="cost_price")]           
+           [SugarColumn(ColumnName="cost_price", Length=10, DecimalDigits=2)]           
            public decimal CostPrice {get;set;}
 
            /// <summary>
@@ -69,7 +69,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="selling_price")]           
+           [SugarColumn(ColumnName="selling_price", Length=10, DecimalDigits=2)]           
            public decimal SellingPrice {get;set;}
 
            /// <summary>
@@ -77,7 +77,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="margin_rate")]           
+           [SugarColumn(ColumnName="margin_rate", Length=5, DecimalDigits=2)]           
            public decimal MarginRate {get;set;}
 
            /// <summary>
@@ -93,7 +93,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="spec_image_url")]           
+           [SugarColumn(ColumnName="spec_image_url", Length=512, IsNullable=true)]           
            public string SpecImageUrl {get;set;}
 
            /// <summary>

@@ -29,7 +29,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="shop_id")]           
+           [SugarColumn(ColumnName="shop_id", Length=64)]           
            public string ShopId {get;set;}
 
            /// <summary>
@@ -37,7 +37,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="shop_name")]           
+           [SugarColumn(ColumnName="shop_name", Length=64)]           
            public string ShopName {get;set;}
 
            /// <summary>
@@ -45,7 +45,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="platform")]           
+           [SugarColumn(ColumnName="platform", Length=32)]           
            public string Platform {get;set;}
 
            /// <summary>
@@ -53,7 +53,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:valid
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="auth_status")]           
+           [SugarColumn(ColumnName="auth_status", Length=32)]           
            public string AuthStatus {get;set;}
 
            /// <summary>
@@ -61,7 +61,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="app_id")]           
+           [SugarColumn(ColumnName="app_id", Length=128)]           
            public string AppId {get;set;}
 
            /// <summary>
@@ -69,7 +69,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="app_secret_cipher")]           
+           [SugarColumn(ColumnName="app_secret_cipher", IsNullable=true)]           
            public byte[] AppSecretCipher {get;set;}
 
            /// <summary>
@@ -77,7 +77,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="browser_env_id")]           
+           [SugarColumn(ColumnName="browser_env_id", Length=64, IsNullable=true)]           
            public string BrowserEnvId {get;set;}
 
            /// <summary>
@@ -93,7 +93,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:4.80
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="dsr_score")]           
+           [SugarColumn(ColumnName="dsr_score", Length=3, DecimalDigits=2)]           
            public decimal DsrScore {get;set;}
 
            /// <summary>
@@ -101,7 +101,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(IsJson=true)]           
+           [SugarColumn(ColumnName="settings_json", ColumnDataType="json", IsNullable=true)]           
            public string SettingsJson {get;set;} // JSON 文本
 
            /// <summary>
@@ -109,7 +109,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="last_sync_at")]           
+           [SugarColumn(ColumnName="last_sync_at", IsNullable=true)]           
            public DateTime? LastSyncAt {get;set;}
 
            /// <summary>

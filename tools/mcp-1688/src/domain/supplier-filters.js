@@ -329,6 +329,8 @@ export function applyFilters(candidates, filters, opts = {}) {
         moq: candidate.moq ?? null,
         supplier: candidate.supplier,
         location: candidate.location,
+        ...(candidate.freight !== undefined ? { freight: candidate.freight } : {}),
+        ...(candidate.shippingFeeCents !== undefined ? { shippingFeeCents: candidate.shippingFeeCents } : {}),
         metrics: candidate.metrics,
         ...(verdict.unknownMetrics.length ? { unknownMetrics: verdict.unknownMetrics } : {}),
       });

@@ -5,10 +5,15 @@ using Wizstar.Contracts;
 namespace Wizstar.Mcp;
 
 /// <summary>JSON-RPC 层协议错误（服务端返回 error 对象）。</summary>
-public sealed class McpProtocolException(int code, string message) : Exception($"MCP 协议错误 {code}: {message}")
+public class McpProtocolException(int code, string message) : Exception($"MCP 协议错误 {code}: {message}")
 {
     public int Code { get; } = code;
 }
+
+internal sealed class McpStaleSessionException(int code, string message) : McpProtocolException(code, message);
+
+/// <summary>单次 MCP tools/call 的调用方追踪上下文（仅走 HTTP 请求头，不写入 JSON-RPC 消息体）。</summary>
+public sealed record McpCallContext(string? AgentKey, string? TraceId, string? ConversationId);
 
 /// <summary>JSON-RPC 2.0 over Streamable HTTP 的 MCP 客户端（规范 §2）。
 ///
@@ -20,16 +25,93 @@ public sealed class McpJsonRpcClient(
     string serverId,
     McpServiceConfig config,
     HttpClient httpClient,
-    ILogger logger)
+    ILogger logger) : IDisposable
 {
     public const string ProtocolVersion = "2025-06-18";
 
     private readonly object _lock = new();
+    private readonly SemaphoreSlim _connectLock = new(1, 1);
+    private readonly CancellationTokenSource _disposeCts = new();
     private long _nextId = 1;
     private string? _sessionId;
     private bool _initialized;
+    private int _disposed;
+    private int _connectLockUsers;
+    private bool _connectLockDisposed;
 
     public string ServerId { get; } = serverId;
+
+    public void Dispose()
+    {
+        bool shouldDispose = false;
+        lock (_lock)
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            {
+                return;
+            }
+            if (_connectLockUsers == 0 && !_connectLockDisposed)
+            {
+                _connectLockDisposed = true;
+                shouldDispose = true;
+            }
+        }
+
+        try
+        {
+            _disposeCts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        if (shouldDispose)
+        {
+            _connectLock.Dispose();
+            _disposeCts.Dispose();
+        }
+    }
+
+    private void ThrowIfDisposed()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            throw new ObjectDisposedException(nameof(McpJsonRpcClient));
+        }
+    }
+
+    private bool TryAcquireConnectLockUsage()
+    {
+        lock (_lock)
+        {
+            if (Volatile.Read(ref _disposed) != 0 || _connectLockDisposed)
+            {
+                return false;
+            }
+            _connectLockUsers++;
+            return true;
+        }
+    }
+
+    private void ReleaseConnectLockUsage()
+    {
+        bool shouldDispose = false;
+        lock (_lock)
+        {
+            _connectLockUsers--;
+            if (Volatile.Read(ref _disposed) != 0 && _connectLockUsers == 0 && !_connectLockDisposed)
+            {
+                _connectLockDisposed = true;
+                shouldDispose = true;
+            }
+        }
+
+        if (shouldDispose)
+        {
+            _connectLock.Dispose();
+            _disposeCts.Dispose();
+        }
+    }
 
     /// <summary>最近一次 initialize 的原始 JSON 响应（在线调试终端展示用）。</summary>
     public string? LastInitializeJson { get; private set; }
@@ -44,58 +126,122 @@ public sealed class McpJsonRpcClient(
 
     // ---------------------------------------------------------------- 握手与元数据
 
-    /// <summary>initialize + notifications/initialized。幂等：已初始化直接返回。</summary>
+    /// <summary>initialize + notifications/initialized。幂等且线程安全：并发调用共享同一次握手。</summary>
     public async Task<(string ServerName, string ServerVersion, string ProtocolVersion)> ConnectAsync(CancellationToken ct = default)
     {
+        ThrowIfDisposed();
+
         if (IsInitialized)
         {
             return (_serverName, _serverVersion, _negotiatedVersion);
         }
 
-        EnsureHttpConfig();
-        var response = await SendRequestAsync(
-            "initialize",
-            new
-            {
-                protocolVersion = ProtocolVersion,
-                capabilities = new { tools = new { } },
-                clientInfo = new { name = "Wizstar", version = "0.1.0" }
-            },
-            ct).ConfigureAwait(false);
-
-        LastInitializeJson = response.RootElement.GetRawText();
-        var result = response.RootElement.TryGetProperty("result", out var resultNode)
-            ? resultNode
-            : response.RootElement;
-        var serverInfo = result.TryGetProperty("serverInfo", out var info) ? info : default;
-        _serverName = serverInfo.ValueKind == JsonValueKind.Object && serverInfo.TryGetProperty("name", out var n)
-            ? n.GetString() ?? ServerId
-            : ServerId;
-        _serverVersion = serverInfo.ValueKind == JsonValueKind.Object && serverInfo.TryGetProperty("version", out var v)
-            ? v.GetString() ?? "unknown"
-            : "unknown";
-        _negotiatedVersion = result.TryGetProperty("protocolVersion", out var pv)
-            ? pv.GetString() ?? ProtocolVersion
-            : ProtocolVersion;
-
-        lock (_lock)
+        if (!TryAcquireConnectLockUsage())
         {
-            _initialized = true;
+            throw new ObjectDisposedException(nameof(McpJsonRpcClient));
         }
 
-        // notifications/initialized：通知，无 id，服务端通常回 202
+        bool lockAcquired = false;
         try
         {
-            await SendNotificationAsync("notifications/initialized", ct).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            logger.LogDebug(ex, "initialized 通知发送失败（不影响握手）: server={ServerId}", ServerId);
-        }
+            CancellationToken waitToken = ct;
+            CancellationTokenSource? linkedWaitCts = null;
+            try
+            {
+                linkedWaitCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _disposeCts.Token);
+                waitToken = linkedWaitCts.Token;
+            }
+            catch (ObjectDisposedException)
+            {
+                throw new ObjectDisposedException(nameof(McpJsonRpcClient));
+            }
 
-        logger.LogInformation("MCP 握手完成: server={ServerId} name={Name} version={Version} protocol={Protocol}",
-            ServerId, _serverName, _serverVersion, _negotiatedVersion);
-        return (_serverName, _serverVersion, _negotiatedVersion);
+            try
+            {
+                await _connectLock.WaitAsync(waitToken).ConfigureAwait(false);
+                lockAcquired = true;
+            }
+            catch (OperationCanceledException) when (Volatile.Read(ref _disposed) != 0 && !ct.IsCancellationRequested)
+            {
+                throw new ObjectDisposedException(nameof(McpJsonRpcClient));
+            }
+            catch (ObjectDisposedException)
+            {
+                throw new ObjectDisposedException(nameof(McpJsonRpcClient));
+            }
+            finally
+            {
+                linkedWaitCts?.Dispose();
+            }
+
+            ThrowIfDisposed();
+
+            if (IsInitialized)
+            {
+                return (_serverName, _serverVersion, _negotiatedVersion);
+            }
+
+            EnsureHttpConfig();
+            var response = await SendRequestAsync(
+                "initialize",
+                new
+                {
+                    protocolVersion = ProtocolVersion,
+                    capabilities = new { tools = new { } },
+                    clientInfo = new { name = "Wizstar", version = "0.1.0" }
+                },
+                ct).ConfigureAwait(false);
+
+            LastInitializeJson = response.RootElement.GetRawText();
+            var result = response.RootElement.TryGetProperty("result", out var resultNode)
+                ? resultNode
+                : response.RootElement;
+            var serverInfo = result.TryGetProperty("serverInfo", out var info) ? info : default;
+            _serverName = serverInfo.ValueKind == JsonValueKind.Object && serverInfo.TryGetProperty("name", out var n)
+                ? n.GetString() ?? ServerId
+                : ServerId;
+            _serverVersion = serverInfo.ValueKind == JsonValueKind.Object && serverInfo.TryGetProperty("version", out var v)
+                ? v.GetString() ?? "unknown"
+                : "unknown";
+            _negotiatedVersion = result.TryGetProperty("protocolVersion", out var pv)
+                ? pv.GetString() ?? ProtocolVersion
+                : ProtocolVersion;
+
+            ThrowIfDisposed();
+
+            lock (_lock)
+            {
+                _initialized = true;
+            }
+
+            // notifications/initialized：通知，无 id，服务端通常回 202
+            try
+            {
+                await SendNotificationAsync("notifications/initialized", ct).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                logger.LogDebug(ex, "initialized 通知发送失败（不影响握手）: server={ServerId}", ServerId);
+            }
+
+            logger.LogInformation("MCP 握手完成: server={ServerId} name={Name} version={Version} protocol={Protocol}",
+                ServerId, _serverName, _serverVersion, _negotiatedVersion);
+            return (_serverName, _serverVersion, _negotiatedVersion);
+        }
+        finally
+        {
+            if (lockAcquired)
+            {
+                try
+                {
+                    _connectLock.Release();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }
+            ReleaseConnectLockUsage();
+        }
     }
 
     private string _serverName = string.Empty;
@@ -105,9 +251,24 @@ public sealed class McpJsonRpcClient(
     /// <summary>tools/list：抓取工具清单（含 x-risk 声明）。未握手时自动先握手。</summary>
     public async Task<IReadOnlyList<McpToolInfo>> ListToolsAsync(CancellationToken ct = default)
     {
+        ThrowIfDisposed();
         await ConnectAsync(ct).ConfigureAwait(false);
 
-        var response = await SendRequestAsync("tools/list", new { }, ct).ConfigureAwait(false);
+        IReadOnlyDictionary<string, string>? extraHeaders = null;
+        if (config.ToolLoading?.IncludeGeneric == true
+            && (config.Headers is null || !config.Headers.Keys.Any(k => k.Equals("X-Mcp-Include-Generic", StringComparison.OrdinalIgnoreCase))))
+        {
+            extraHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["X-Mcp-Include-Generic"] = "true"
+            };
+        }
+
+        var response = await SendWithSessionRecoveryAsync(
+            "tools/list",
+            new { },
+            ct,
+            extraHeaders: extraHeaders).ConfigureAwait(false);
         LastToolsListJson = response.RootElement.GetRawText();
         var tools = new List<McpToolInfo>();
 
@@ -129,6 +290,9 @@ public sealed class McpJsonRpcClient(
                 }
 
                 var description = tool.TryGetProperty("description", out var descNode) ? descNode.GetString() : string.Empty;
+                var title = tool.TryGetProperty("title", out var titleNode) && titleNode.ValueKind == JsonValueKind.String
+                    ? titleNode.GetString()
+                    : null;
 
                 string? schemaJson = null;
                 if (tool.TryGetProperty("inputSchema", out var schema) && schema.ValueKind == JsonValueKind.Object)
@@ -139,7 +303,25 @@ public sealed class McpJsonRpcClient(
                 // x-risk：优先工具对象顶层，其次 inputSchema 内（规范 §3.2）
                 var risk = ExtractRisk(tool) ?? (schema.ValueKind == JsonValueKind.Object ? ExtractRisk(schema) : null);
 
-                tools.Add(new McpToolInfo(name, description ?? string.Empty, schemaJson, risk));
+                string? tier = null;
+                string? category = null;
+                if (tool.TryGetProperty("_meta", out var meta) && meta.ValueKind == JsonValueKind.Object)
+                {
+                    if (meta.TryGetProperty("tier", out var tierNode) && tierNode.ValueKind == JsonValueKind.String)
+                    {
+                        tier = tierNode.GetString();
+                    }
+                    if (meta.TryGetProperty("category", out var catNode) && catNode.ValueKind == JsonValueKind.String)
+                    {
+                        category = catNode.GetString();
+                    }
+                    else if (meta.TryGetProperty("moduleCn", out var modCnNode) && modCnNode.ValueKind == JsonValueKind.String)
+                    {
+                        category = modCnNode.GetString();
+                    }
+                }
+
+                tools.Add(new McpToolInfo(name, description ?? string.Empty, schemaJson!, risk, tier, category, title));
             }
         }
 
@@ -148,15 +330,36 @@ public sealed class McpJsonRpcClient(
     }
 
     /// <summary>tools/call：执行工具，返回结果文本（服务端按规范返回统一信封 JSON）。</summary>
-    public async Task<string> CallToolAsync(string toolName, string argumentsJson, CancellationToken ct = default)
+    public Task<string> CallToolAsync(string toolName, string argumentsJson, CancellationToken ct = default) =>
+        CallToolAsync(toolName, argumentsJson, null, null, ct);
+
+    /// <summary>tools/call（支持按调用覆盖 X-Shop-Credential 请求头，不写入 JSON-RPC 消息体或日志）。</summary>
+    public Task<string> CallToolAsync(
+        string toolName,
+        string argumentsJson,
+        string? shopCredential,
+        CancellationToken ct = default) =>
+        CallToolAsync(toolName, argumentsJson, shopCredential, null, ct);
+
+    /// <summary>tools/call（支持按调用覆盖 X-Shop-Credential 与调用方追踪上下文请求头）。</summary>
+    public async Task<string> CallToolAsync(
+        string toolName,
+        string argumentsJson,
+        string? shopCredential,
+        McpCallContext? callContext,
+        CancellationToken ct = default)
     {
+        ThrowIfDisposed();
         await ConnectAsync(ct).ConfigureAwait(false);
 
+        var traceHeaders = BuildCallTraceHeaders(callContext);
         var arguments = ParseArguments(argumentsJson);
-        var response = await SendRequestAsync(
+        var response = await SendWithSessionRecoveryAsync(
             "tools/call",
             new { name = toolName, arguments = arguments.ValueKind == JsonValueKind.Object ? (JsonElement?)arguments : null },
-            ct).ConfigureAwait(false);
+            ct,
+            shopCredential,
+            traceHeaders).ConfigureAwait(false);
 
         var result = response.RootElement.TryGetProperty("result", out var resultNode)
             ? resultNode
@@ -177,6 +380,7 @@ public sealed class McpJsonRpcClient(
     /// <summary>GET /healthz 探活（规范 §2.1：2 秒超时，不带副作用）。</summary>
     public async Task<bool> HealthProbeAsync(CancellationToken ct = default)
     {
+        ThrowIfDisposed();
         EnsureHttpConfig();
         try
         {
@@ -201,7 +405,64 @@ public sealed class McpJsonRpcClient(
 
     // ---------------------------------------------------------------- JSON-RPC 传输
 
-    private async Task<JsonDocument> SendRequestAsync(string method, object? @params, CancellationToken ct)
+    private string? CurrentSessionId
+    {
+        get { lock (_lock) { return _sessionId; } }
+    }
+
+    private void InvalidateSession(string? failedSessionId)
+    {
+        lock (_lock)
+        {
+            if (failedSessionId is null || string.Equals(_sessionId, failedSessionId, StringComparison.Ordinal))
+            {
+                _initialized = false;
+                _sessionId = null;
+            }
+        }
+    }
+
+    private async Task<JsonDocument> SendWithSessionRecoveryAsync(
+        string method,
+        object? @params,
+        CancellationToken ct,
+        string? shopCredentialOverride = null,
+        IReadOnlyDictionary<string, string>? extraHeaders = null)
+    {
+        var usedSessionId = CurrentSessionId;
+        try
+        {
+            return await SendRequestAsync(method, @params, ct, shopCredentialOverride, extraHeaders).ConfigureAwait(false);
+        }
+        catch (McpProtocolException ex) when (ex is McpStaleSessionException || ex.Code == -32002)
+        {
+            InvalidateSession(usedSessionId);
+            if (string.IsNullOrWhiteSpace(usedSessionId))
+            {
+                throw;
+            }
+
+            logger.LogWarning("MCP 会话已失效，尝试重新握手并重试一次: server={ServerId} method={Method}", ServerId, method);
+            await ConnectAsync(ct).ConfigureAwait(false);
+            var retriedSessionId = CurrentSessionId;
+            try
+            {
+                return await SendRequestAsync(method, @params, ct, shopCredentialOverride, extraHeaders).ConfigureAwait(false);
+            }
+            catch (McpProtocolException retryEx) when (retryEx is McpStaleSessionException || retryEx.Code == -32002)
+            {
+                InvalidateSession(retriedSessionId);
+                throw;
+            }
+        }
+    }
+
+    private async Task<JsonDocument> SendRequestAsync(
+        string method,
+        object? @params,
+        CancellationToken ct,
+        string? shopCredentialOverride = null,
+        IReadOnlyDictionary<string, string>? extraHeaders = null)
     {
         EnsureHttpConfig();
 
@@ -226,7 +487,8 @@ public sealed class McpJsonRpcClient(
         };
         request.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("application/json"));
         request.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("text/event-stream"));
-        ApplyAuthHeaders(request, body, request.RequestUri?.AbsolutePath ?? "/mcp");
+        var includeShopCredential = string.Equals(method, "tools/call", StringComparison.Ordinal);
+        ApplyAuthHeaders(request, body, request.RequestUri?.AbsolutePath ?? "/mcp", shopCredentialOverride, includeShopCredential, extraHeaders);
         ApplySessionHeaders(request);
 
         using var response = await httpClient.SendAsync(request, ct).ConfigureAwait(false);
@@ -247,6 +509,12 @@ public sealed class McpJsonRpcClient(
         if (!response.IsSuccessStatusCode)
         {
             var bodyText = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound
+                && !string.Equals(method, "initialize", StringComparison.Ordinal))
+            {
+                throw new McpStaleSessionException(-32002,
+                    $"服务返回 404（会话可能已过期）：{Truncate(bodyText, 200)}");
+            }
             throw new McpProtocolException(ErrorCodes.NetworkError,
                 $"服务返回 {(int)response.StatusCode}：{Truncate(bodyText, 200)}");
         }
@@ -295,7 +563,13 @@ public sealed class McpJsonRpcClient(
     /// 出站鉴权（四档可插拔）：none 本地直连裸奔 / bearer 标准 API Key /
     /// header 自定义请求头 / hmac 仅高危跨公网服务使用（自动签名）。
     /// </summary>
-    private void ApplyAuthHeaders(HttpRequestMessage request, string body, string signPath)
+    private void ApplyAuthHeaders(
+        HttpRequestMessage request,
+        string body,
+        string signPath,
+        string? shopCredentialOverride = null,
+        bool includeShopCredential = false,
+        IReadOnlyDictionary<string, string>? extraHeaders = null)
     {
         switch (config.EffectiveAuthType)
         {
@@ -317,7 +591,7 @@ public sealed class McpJsonRpcClient(
                 break;
 
             case McpAuthTypes.Hmac:
-                var authorization = McpHmacSigner.BuildAuthorizationHeader(config, HttpMethod.Post, signPath, body);
+                var authorization = McpHmacSigner.BuildAuthorizationHeader(config, request.Method, signPath, body);
                 if (authorization is not null)
                 {
                     request.Headers.TryAddWithoutValidation("Authorization", authorization);
@@ -328,30 +602,44 @@ public sealed class McpJsonRpcClient(
         }
 
         // 自定义请求头：与鉴权模式解耦，供企业网关透传租户等标识。
-        if (config.Headers is { Count: > 0 })
+        ApplyCustomHeaders(request, config.Headers);
+        ApplyCustomHeaders(request, extraHeaders);
+
+        // 店铺凭证：仅在 tools/call 时走 HTTP 头透传，严禁进 initialize / tools/list / healthz / JSON-RPC 消息体 / 日志（规范 §2.3 安全红线）
+        if (includeShopCredential)
         {
-            foreach (var pair in config.Headers)
+            var effectiveShopCredential = !string.IsNullOrWhiteSpace(shopCredentialOverride)
+                ? shopCredentialOverride
+                : config.ShopCredential;
+            if (!string.IsNullOrWhiteSpace(effectiveShopCredential))
             {
-                var name = (pair.Key ?? string.Empty).Trim();
-                if (name.Length == 0) continue;
-                if (name.Equals("Authorization", StringComparison.OrdinalIgnoreCase)
-                    || name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)
-                    || name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)
-                    || name.Equals("Host", StringComparison.OrdinalIgnoreCase)
-                    || name.Equals("Mcp-Session-Id", StringComparison.OrdinalIgnoreCase)
-                    || name.Equals("MCP-Protocol-Version", StringComparison.OrdinalIgnoreCase)
-                    || name.Equals("Accept", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-                request.Headers.TryAddWithoutValidation(name, pair.Value ?? string.Empty);
+                request.Headers.TryAddWithoutValidation("X-Shop-Credential", effectiveShopCredential);
             }
         }
+    }
 
-        // 店铺凭证：仅走 HTTP 头透传，严禁进 JSON-RPC 消息体 / 日志 / Prompt（规范 §2.3 安全红线）
-        if (!string.IsNullOrWhiteSpace(config.ShopCredential))
+    private static void ApplyCustomHeaders(HttpRequestMessage request, IReadOnlyDictionary<string, string>? headers)
+    {
+        if (headers is not { Count: > 0 })
         {
-            request.Headers.TryAddWithoutValidation("X-Shop-Credential", config.ShopCredential);
+            return;
+        }
+
+        foreach (var pair in headers)
+        {
+            var name = (pair.Key ?? string.Empty).Trim();
+            if (name.Length == 0) continue;
+            if (name.Equals("Authorization", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("Host", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("Mcp-Session-Id", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("MCP-Protocol-Version", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("Accept", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            request.Headers.TryAddWithoutValidation(name, pair.Value ?? string.Empty);
         }
     }
 
@@ -390,11 +678,21 @@ public sealed class McpJsonRpcClient(
             try
             {
                 var document = JsonDocument.Parse(payload);
-                if (document.RootElement.ValueKind == JsonValueKind.Object
-                    && (!document.RootElement.TryGetProperty("id", out var idNode) || idNode.GetInt64() == expectedId))
+                var root = document.RootElement;
+                if (root.ValueKind == JsonValueKind.Object)
                 {
-                    ValidateResponse(document, expectedId);
-                    return document;
+                    var matchedId = TryMatchResponseId(root, expectedId, out var hasId, out _);
+                    var hasNullErrorId = hasId
+                        && root.TryGetProperty("id", out var idEl)
+                        && idEl.ValueKind == JsonValueKind.Null
+                        && root.TryGetProperty("error", out var errEl)
+                        && errEl.ValueKind == JsonValueKind.Object;
+
+                    if (matchedId || !hasId || hasNullErrorId)
+                    {
+                        ValidateResponse(document, expectedId);
+                        return document;
+                    }
                 }
 
                 document.Dispose();
@@ -420,6 +718,10 @@ public sealed class McpJsonRpcClient(
         {
             var code = error.TryGetProperty("code", out var codeNode) && codeNode.TryGetInt32(out var c) ? c : 0;
             var message = error.TryGetProperty("message", out var messageNode) ? messageNode.GetString() : null;
+            if (code == -32002)
+            {
+                throw new McpStaleSessionException(code, message ?? "会话不存在或已过期");
+            }
             throw new McpProtocolException(code, message ?? "未知协议错误");
         }
 
@@ -428,9 +730,37 @@ public sealed class McpJsonRpcClient(
             throw new McpProtocolException(ErrorCodes.InternalError, "响应缺少 result");
         }
 
-        if (root.TryGetProperty("id", out var idNode) && idNode.GetInt64() != expectedId)
+        if (!TryMatchResponseId(root, expectedId, out var hasId, out var actualIdText) && hasId)
         {
-            throw new McpProtocolException(ErrorCodes.InternalError, $"响应 id 不匹配（期望 {expectedId}）");
+            throw new McpProtocolException(ErrorCodes.InternalError,
+                $"响应 id 不匹配（期望 {expectedId}，实际 {actualIdText ?? "null"}）");
+        }
+    }
+
+    private static bool TryMatchResponseId(JsonElement root, long expectedId, out bool hasId, out string? actualIdText)
+    {
+        if (!root.TryGetProperty("id", out var idNode))
+        {
+            hasId = false;
+            actualIdText = null;
+            return false;
+        }
+
+        hasId = true;
+        switch (idNode.ValueKind)
+        {
+            case JsonValueKind.Number when idNode.TryGetInt64(out var numId):
+                actualIdText = numId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                return numId == expectedId;
+            case JsonValueKind.String:
+                actualIdText = idNode.GetString();
+                return false;
+            case JsonValueKind.Null:
+                actualIdText = "null";
+                return false;
+            default:
+                actualIdText = idNode.GetRawText();
+                return false;
         }
     }
 
@@ -509,6 +839,29 @@ public sealed class McpJsonRpcClient(
         {
             throw ApiException.Internal($"服务 {ServerId} 未配置 url");
         }
+    }
+
+    private static Dictionary<string, string>? BuildCallTraceHeaders(McpCallContext? callContext)
+    {
+        if (callContext is null)
+        {
+            return null;
+        }
+
+        Dictionary<string, string>? headers = null;
+        void Add(string name, string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return;
+            var clean = value.Trim();
+            if (clean.Contains('\r') || clean.Contains('\n')) return;
+            headers ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            headers[name] = clean;
+        }
+
+        Add("X-Trace-Id", callContext.TraceId);
+        Add("X-Agent-Key", callContext.AgentKey);
+        Add("X-Conversation-Id", callContext.ConversationId);
+        return headers;
     }
 
     private static string Truncate(string value, int max) =>

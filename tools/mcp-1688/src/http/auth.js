@@ -147,7 +147,7 @@ function fail(code, message) {
 }
 
 /** 是否本机回环地址（含 IPv4 映射 IPv6 形式）：单机部署 / 同机进程间调用可免签直连 */
-function isLoopbackAddress(address) {
+export function isLoopbackAddress(address) {
   const value = String(address || '').replace(/^::ffff:/i, '');
   return value === '127.0.0.1' || value === '::1' || value === 'localhost';
 }

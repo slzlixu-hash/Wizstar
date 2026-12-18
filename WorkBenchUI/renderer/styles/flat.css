@@ -1,0 +1,1244 @@
+/* ==========================================================================
+   flat.css · 草稿布局 + 浅色扁平（覆盖层）
+   在 commander.html / agent-ops.html 最后加载，覆盖旧版深色/玻璃样式。
+   主窗口（index.html）只用 tokens.css + shell.css，不受本文件影响。
+   ========================================================================== */
+
+/* ---------- 窗口整体：铺满、无外边距 ---------- */
+body.cmd-standalone-body {
+  background: var(--bg);
+  color: var(--text-1);
+}
+
+.cmd-standalone {
+  height: 100vh;
+  padding: 0;
+}
+
+.cmd-standalone .cmd-page {
+  height: 100%;
+  gap: 0;
+}
+
+/* ---------- 草稿顶栏：贴边白底 + 细下边框 ---------- */
+.cmd-standalone .cmd-top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 56px;
+  flex: none;
+  padding: 0 18px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--bg-elevated);
+}
+
+/* Agent 选择器 */
+.cmd-agent-picker {
+  position: relative;
+  flex: none;
+}
+
+.cmd-agent-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color var(--dur), background var(--dur);
+}
+
+.cmd-agent-btn:hover {
+  border-color: var(--cyan);
+}
+
+.cmd-agent-btn svg:last-child {
+  color: var(--text-3);
+}
+
+.cmd-agent-avatar {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--cyan-soft);
+  color: var(--cyan);
+}
+
+/* 通用浮层 */
+.cmd-agent-menu,
+.cmd-top-menu-pop,
+.cmd-model-menu {
+  position: absolute;
+  z-index: 90;
+  min-width: 190px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-pop);
+}
+
+.cmd-agent-menu {
+  left: 0;
+  top: calc(100% + 6px);
+}
+
+.cmd-model-menu {
+  right: 0;
+  top: calc(100% + 6px);
+  width: 268px;
+}
+
+.cmd-top-menu-pop {
+  right: 0;
+  top: calc(100% + 6px);
+  min-width: 196px;
+}
+
+.cmd-menu-head {
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-3);
+}
+
+.cmd-menu-sep {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--line);
+}
+
+.cmd-agent-item,
+.cmd-menu-item,
+.cmd-model-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cmd-agent-item:hover,
+.cmd-menu-item:hover,
+.cmd-model-item:hover {
+  background: var(--bg);
+}
+
+.cmd-agent-item.is-on,
+.cmd-menu-item.is-on,
+.cmd-model-item.is-on {
+  background: var(--cyan-soft);
+  color: var(--cyan);
+  font-weight: 600;
+}
+
+.cmd-menu-item svg,
+.cmd-agent-item svg {
+  color: var(--text-3);
+  flex: none;
+}
+
+.cmd-menu-item.is-danger {
+  color: var(--rose-text);
+}
+
+.cmd-menu-item.is-danger svg {
+  color: var(--rose-text);
+}
+
+/* 顶部页签 */
+.cmd-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.cmd-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur), color var(--dur);
+}
+
+.cmd-tab:hover {
+  background: var(--bg);
+  color: var(--text-1);
+}
+
+.cmd-tab.is-on {
+  background: var(--cyan);
+  color: #fff;
+  font-weight: 600;
+}
+
+.cmd-tab svg {
+  opacity: 0.9;
+}
+
+/* 顶栏右侧：当前模型 + ☰ */
+.cmd-top-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.cmd-model {
+  position: relative;
+}
+
+.cmd-model-current {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.cmd-model-current:hover {
+  background: var(--bg);
+}
+
+.cmd-model-caption {
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+.cmd-model-current b {
+  font-weight: 600;
+}
+
+.cmd-model-current svg {
+  color: var(--text-3);
+}
+
+.cmd-top-menu {
+  position: relative;
+}
+
+.cmd-top-menu-btn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.cmd-top-menu-btn:hover {
+  border-color: var(--line-strong);
+  color: var(--text-1);
+}
+
+/* ---------- 三栏：全局左轨 68px / 主区 / 右栏 300px ---------- */
+.cmd-standalone .cmd-body {
+  grid-template-columns: 68px minmax(0, 1fr) 300px;
+  gap: 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+}
+
+.cmd-standalone .cmd-body--wide {
+  grid-template-columns: 68px minmax(0, 1fr);
+}
+
+/* 折叠态：优先用 body class（不依赖 :has 兼容性），:has 作为双保险 */
+.cmd-standalone .cmd-body--dock-collapsed,
+.cmd-standalone .cmd-body:has(.cmd-scout-dock.is-collapsed) {
+  grid-template-columns: 68px minmax(0, 1fr) 52px;
+}
+
+.cmd-standalone .cmd-main {
+  padding: 20px 22px 26px;
+  overflow-y: auto;
+  background: var(--bg);
+}
+
+/* 全局图标轨道 */
+.cmd-standalone .cmd-global-rail {
+  width: 68px;
+  padding: 10px 8px 12px;
+  gap: 0;
+  border: 0;
+  border-right: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--bg-sidebar);
+  position: static;
+  overflow: visible;
+}
+
+.cmd-global-brand {
+  display: flex;
+  justify-content: center;
+  padding: 6px 0 12px;
+}
+
+.cmd-global-logo {
+  display: block;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: #fff;
+  overflow: hidden;
+}
+
+.cmd-global-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cmd-global-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 auto;
+}
+
+.cmd-global-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 54px;
+  padding: 6px 2px 5px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.1;
+  cursor: pointer;
+  transition: background var(--dur), color var(--dur);
+}
+
+.cmd-global-item svg {
+  width: 19px;
+  height: 19px;
+}
+
+.cmd-global-item:hover {
+  background: rgba(0, 0, 0, 0.04);
+  color: var(--text-1);
+}
+
+.cmd-global-item.is-on {
+  background: var(--cyan-soft);
+  color: var(--cyan);
+  font-weight: 600;
+}
+
+.cmd-global-foot {
+  display: flex;
+  justify-content: center;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.cmd-global-foot .user-menu__trigger {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  justify-content: center;
+  border-color: transparent;
+  border-radius: var(--radius-md);
+  background: var(--cyan-soft);
+}
+
+.cmd-global-foot .user-menu__name {
+  display: none;
+}
+
+.cmd-global-foot .user-menu__pop {
+  left: calc(100% + 8px);
+  right: auto;
+  bottom: 0;
+  top: auto;
+}
+
+/* ---------- 通用卡片 / 表格兜底（浅色扁平） ---------- */
+.cmd-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+}
+
+.cmd-card-head {
+  color: var(--text-1);
+}
+
+.cmd-table-wrap {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+}
+
+.cmd-table th {
+  background: var(--bg);
+  color: var(--text-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.cmd-table td {
+  color: var(--text-1);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.cmd-table tbody tr:hover td {
+  background: var(--surface-hover);
+}
+
+.cmd-link {
+  color: var(--cyan-text);
+}
+
+.cmd-empty {
+  color: var(--text-2);
+}
+
+/* ---------- 选品运行台：标题 + 分段 ---------- */
+.cmd-scout-main {
+  background: transparent;
+}
+
+.cmd-scout-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
+}
+
+.cmd-scout-title {
+  font-size: var(--type-display);
+  font-weight: var(--fw-bold);
+  line-height: var(--lh-tight);
+  letter-spacing: -0.01em;
+  color: var(--text-1);
+}
+
+.cmd-scout-title em {
+  margin: 0 2px;
+  color: var(--cyan);
+  font-style: normal;
+}
+
+.cmd-scout-title small {
+  margin-left: 8px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-3);
+}
+
+.cmd-scout-origin.segmented {
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.cmd-scout-origin.segmented button {
+  padding: 5px 14px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.cmd-scout-origin.segmented button.active {
+  background: var(--cyan);
+  color: #fff;
+  font-weight: 600;
+}
+
+/* ---------- 筛选条 ---------- */
+.cmd-scout-filterbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-2);
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.cmd-scout-filterbar-2 {
+  padding-top: var(--space-2);
+  border-top: 1px dashed var(--line);
+}
+
+.cmd-scout-f {
+  display: flex;
+  flex-direction: row;   /* 覆盖旧版「标签在上、控件在下」的竖排，改为草稿横排 */
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.cmd-scout-f > span {
+  font-size: var(--type-caption);
+  line-height: var(--lh-label);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.cmd-scout-f .input,
+.cmd-scout-f select {
+  min-width: 118px;
+  max-width: 190px;
+  height: 34px;
+  font-size: 12.5px;
+}
+
+.cmd-scout-f--inline .input {
+  min-width: 68px;
+  max-width: 88px;
+}
+
+.cmd-scout-f--inline > span {
+  font-size: var(--type-caption);
+  color: var(--text-2);
+}
+
+.cmd-scout-f-grow {
+  flex: 1 1 200px;
+  min-width: 180px;
+}
+
+.cmd-scout-f-grow .input {
+  width: 100%;
+}
+
+.cmd-scout-search {
+  position: relative;
+}
+
+.cmd-scout-search > svg {
+  position: absolute;
+  left: 10px;
+  z-index: 1;
+  width: 14px;
+  height: 14px;
+  color: var(--text-3);
+  pointer-events: none;
+}
+
+.cmd-scout-search .input {
+  padding-left: 32px;
+}
+
+/* 抓取中 / 类目降级提示 */
+.cmd-scout-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--cyan-soft);
+  color: var(--text-1);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.cmd-scout-banner.is-warn {
+  border-color: rgba(217, 119, 6, 0.3);
+  background: rgba(217, 119, 6, 0.07);
+}
+
+.cmd-scout-banner-x {
+  margin-left: auto;
+  flex: none;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+/* ---------- 候选池表格（草稿行样式） ---------- */
+.cmd-scout-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.cmd-scout-table thead th {
+  padding: 11px 14px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.cmd-scout-table tbody td {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--bg-elevated);
+  color: var(--text-1);
+  font-size: 13px;
+}
+
+.cmd-scout-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.cmd-scout-table tbody tr:hover td {
+  background: var(--surface-hover);
+}
+
+.cmd-scout-row-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--cyan-soft);
+  color: var(--cyan);
+  overflow: hidden;
+}
+
+.cmd-scout-thumb {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.cmd-scout-thumb-ph {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--cyan-soft);
+  color: var(--cyan);
+  font-size: 11px;
+}
+
+.cmd-scout-row-icon .cmd-scout-thumb,
+.cmd-scout-row-icon .cmd-scout-thumb-ph {
+  width: 32px;
+  height: 32px;
+}
+
+.cmd-task-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 420px;
+}
+
+.cmd-task-id {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.cmd-scout-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cmd-scout-arrow {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.cmd-scout-arrow:hover {
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+
+/* ---------- 分页 ---------- */
+.cmd-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 14px;
+}
+
+.cmd-pager-btn {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.cmd-pager-btn:hover:not(:disabled) {
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+
+.cmd-pager-btn.is-on {
+  background: var(--cyan);
+  border-color: var(--cyan);
+  color: #fff;
+  font-weight: 600;
+}
+
+.cmd-pager-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.cmd-pager-btn.is-arrow {
+  font-size: 14px;
+}
+
+.cmd-pager-info {
+  margin-left: 8px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+/* ---------- 右侧任务列表面板 ---------- */
+.cmd-standalone .cmd-scout-dock {
+  height: 100%;
+  max-height: 100%;
+  padding: 16px;
+  gap: 0;
+  border: 0;
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--bg-elevated);
+  position: static;
+  overflow-y: auto;
+}
+
+.cmd-scout-dock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.cmd-scout-dock .cmd-dock-title {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.cmd-dock-toggle {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.cmd-dock-toggle:hover {
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+
+.cmd-scout-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.cmd-scout-range {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.cmd-scout-range > svg {
+  position: absolute;
+  left: 9px;
+  width: 13px;
+  height: 13px;
+  color: var(--text-3);
+  pointer-events: none;
+}
+
+.cmd-scout-range .input {
+  width: 100%;
+  padding-left: 28px;
+}
+
+.cmd-scout-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.cmd-scout-task {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  cursor: pointer;
+  transition:
+    border-color var(--dur-2) var(--ease-standard),
+    background-color var(--dur-2) var(--ease-standard),
+    transform var(--dur-1) var(--ease-standard);
+}
+
+/* 选中态：左侧 2px 主色条（扁平但一眼可辨），弱蓝底不承担全部信息 */
+.cmd-scout-task::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: var(--space-2);
+  bottom: var(--space-2);
+  width: 2px;
+  border-radius: 0 2px 2px 0;
+  background: transparent;
+  transition: background-color var(--dur-2) var(--ease-standard);
+}
+
+.cmd-scout-task:hover {
+  border-color: rgba(41, 114, 244, 0.35);
+  background: var(--surface-hover);
+}
+
+.cmd-scout-task:active {
+  transform: scale(0.985);
+}
+
+.cmd-scout-task.is-active {
+  border-color: rgba(41, 114, 244, 0.45);
+  background: var(--surface-selected);
+}
+
+.cmd-scout-task.is-active::before {
+  background: var(--cyan);
+}
+
+.cmd-scout-task.is-active .cmd-scout-task-name {
+  color: var(--cyan-text);
+}
+
+.cmd-scout-task:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.cmd-scout-task-main {
+  min-width: 0;
+}
+
+.cmd-scout-task-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmd-scout-task-time {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.cmd-scout-task-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  color: var(--text-2);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.cmd-scout-dock-foot {
+  margin-top: 12px;
+  text-align: center;
+}
+
+/* 折叠态 */
+.cmd-scout-dock.is-collapsed {
+  padding: 12px 6px;
+  align-items: center;
+}
+
+.cmd-scout-dock.is-collapsed .cmd-scout-dock-head {
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.cmd-scout-dock.is-collapsed .cmd-dock-title {
+  writing-mode: vertical-rl;
+  font-size: 13px;
+  letter-spacing: 0.1em;
+}
+
+.cmd-scout-dock.is-collapsed .cmd-scout-dock-body {
+  display: none;
+}
+
+/* ---------- 配置页 / 商品详情弹框 ---------- */
+.cmd-config-head h2 {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.cmd-config-head p {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+
+.cmd-config-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 18px;
+}
+
+.cmd-config-card {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+}
+
+.cmd-config-card-title {
+  margin-bottom: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.cmd-config-card .kv dd {
+  color: var(--text-1);
+}
+
+.cmd-config-card .btn {
+  margin-top: 14px;
+}
+
+.cmd-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 22px;
+}
+
+.cmd-detail-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 12.5px;
+}
+
+.cmd-detail-row span {
+  color: var(--text-3);
+}
+
+.cmd-detail-row b {
+  font-weight: 600;
+  color: var(--text-1);
+  text-align: right;
+}
+
+@media (max-width: 1180px) {
+  .cmd-standalone .cmd-body {
+    grid-template-columns: 68px minmax(0, 1fr) 260px;
+  }
+  .cmd-config-grid,
+  .cmd-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ==========================================================================
+   Agent 操作界面内嵌到主窗口（#/agent-ops）
+   左侧全局图标轨道由主窗口侧边栏承担，这里不再渲染第二套；高度跟随内容区。
+   选择器带 .cmd-standalone.cmd-embedded 双类，优先级高于上面的响应式规则。
+   ========================================================================== */
+.cmd-standalone.cmd-embedded {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+}
+
+.cmd-standalone.cmd-embedded .cmd-page {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+}
+
+/* 两列：主区 + 右栏（不再有 68px 内部左轨） */
+.cmd-standalone.cmd-embedded .cmd-body {
+  grid-template-columns: minmax(0, 1fr) 300px;
+}
+
+.cmd-standalone.cmd-embedded .cmd-body--wide {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.cmd-standalone.cmd-embedded .cmd-body--dock-collapsed {
+  grid-template-columns: minmax(0, 1fr) 52px;
+}
+
+@media (max-width: 1180px) {
+  .cmd-standalone.cmd-embedded .cmd-body {
+    grid-template-columns: minmax(0, 1fr) 260px;
+  }
+}
+
+/* ==========================================================================
+   UI Design System 精修层（操作窗专属，最后加载）
+   交互状态闭环 / 视觉层级 / 8pt 节奏 —— 不改 DOM 结构、不改配色基调
+   ========================================================================== */
+
+/* ---------- 1. 焦点态：顶栏与内容区所有可点元素键盘可达 ---------- */
+:is(.cmd-agent-btn, .cmd-tab, .cmd-model-current, .cmd-top-menu-btn,
+    .cmd-scout-arrow, .cmd-pager-btn, .cmd-dock-toggle,
+    .cmd-scout-banner-x, .cmd-agent-item, .cmd-menu-item, .cmd-model-item,
+    .cmd-global-item, .cmd-scout-origin.segmented button):focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* 实心主色按钮上的焦点环用白色双层，避免与蓝底糊在一起 */
+.cmd-tab.is-on:focus-visible,
+.cmd-scout-origin.segmented button.active:focus-visible,
+.cmd-pager-btn.is-on:focus-visible {
+  box-shadow: var(--focus-ring-strong);
+}
+
+/* ---------- 2. 视觉层级：表头 / 正文 / 辅助文字三级收敛 ---------- */
+.cmd-scout-table thead th,
+.cmd-table th {
+  font-size: var(--type-label);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-label);
+  letter-spacing: 0.02em;
+  color: var(--text-2);
+}
+
+.cmd-scout-table tbody td {
+  font-size: var(--type-body);
+  line-height: var(--lh-label);
+}
+
+.cmd-task-name {
+  font-size: var(--type-body);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-label);
+}
+
+.cmd-task-id,
+.cmd-scout-task-time,
+.cmd-pager-info,
+.cmd-scout-dock-foot {
+  font-size: var(--type-caption);
+  line-height: var(--lh-label);
+  color: var(--text-3);
+}
+
+.cmd-scout-title small {
+  font-size: var(--type-body);
+  font-weight: var(--fw-regular);
+}
+
+.cmd-model-caption {
+  font-size: var(--type-caption);
+  line-height: var(--lh-label);
+  color: var(--text-2);
+}
+
+.cmd-scout-dock .cmd-dock-title {
+  font-size: var(--type-title);
+  font-weight: var(--fw-bold);
+  letter-spacing: -0.01em;
+}
+
+/* ---------- 3. 表格数字：等宽 + 略提字重，扫读更省力 ---------- */
+.cmd-scout-table td.mono,
+.cmd-table td.mono {
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--fw-medium);
+  color: var(--text-1);
+}
+
+/* 采购价「—」是明确的空值，保持弱化但不发虚 */
+.cmd-scout-table td.mono.dim {
+  color: var(--text-3);
+  font-weight: var(--fw-regular);
+}
+
+/* ---------- 4. 页签 / 分段：选中态与 hover 用统一表面色 ---------- */
+.cmd-tab:hover:not(.is-on),
+.cmd-global-item:hover:not(.is-on) {
+  background: var(--surface-hover);
+}
+
+.cmd-tab:active,
+.cmd-global-item:active,
+.cmd-pager-btn:active:not(:disabled),
+.cmd-scout-arrow:active,
+.cmd-agent-btn:active,
+.cmd-top-menu-btn:active {
+  transform: scale(0.975);
+}
+
+.cmd-pager-btn:hover:not(:disabled):not(.is-on) {
+  background: var(--surface-hover);
+}
+
+.cmd-scout-arrow:hover {
+  background: var(--surface-hover);
+}
+
+/* ---------- 5. 右栏任务卡片：状态徽标与文字层次 ---------- */
+.cmd-scout-task-name {
+  font-size: var(--type-body);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-label);
+}
+
+.cmd-scout-task-status {
+  font-size: var(--type-caption);
+  line-height: var(--lh-label);
+}
+
+/* 选中卡片的徽标用主色，和左色条呼应 */
+.cmd-scout-task.is-active .cmd-scout-task-status {
+  border-color: rgba(41, 114, 244, 0.3);
+  color: var(--cyan-text);
+}
+
+/* ---------- 6. 筛选条：统一控件高度与 8pt 节奏 ---------- */
+.cmd-scout-f .input,
+.cmd-scout-f select,
+.cmd-scout-range .input {
+  height: 34px;
+  min-height: 34px;
+}
+
+.cmd-scout-f .input:focus,
+.cmd-scout-f select:focus {
+  border-color: var(--cyan);
+  box-shadow: var(--focus-ring);
+}
+
+/* 抓取中横幅：状态点由页面既有 cmd-scout-blink 驱动，
+   整条横幅不再闪烁（避免文字忽明忽暗影响阅读） */
+.cmd-scout-banner.is-loading {
+  color: var(--cyan-text);
+}
+
+.cmd-scout-banner.is-loading .cmd-scout-banner-dot {
+  background: var(--cyan);
+  animation-duration: 1.4s;
+}
+
+/* ---------- 7. 内容区不做入场动画 ----------
+   刻意不给筛选条 / 表格 / 分页加 delay+both 的淡入：那会让首屏在动画延迟帧
+   出现整片空白（静态截图与低性能机器上尤其明显），违背「内容必须立刻可见」。
+   动效只保留在弹层、菜单、页面级容器（见 shell.css / tokens.css）。 */

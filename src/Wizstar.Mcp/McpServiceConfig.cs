@@ -83,6 +83,12 @@ public sealed class McpServiceConfig
     public string EffectiveAuthType =>
         McpAuthTypes.Normalize(AuthType, !string.IsNullOrWhiteSpace(AuthKeyId) && !string.IsNullOrWhiteSpace(AuthSecret));
 
+    /// <summary>按显式店铺凭证（X-Shop-Credential）+ 并发配额。</summary>
+    public McpToolLoadingConfig? ToolLoading { get; init; }
+
+    /// <summary>跨 Agent 并发与冷却控制配置（可选，缺省 MaxConcurrency=4）。</summary>
+    public McpConcurrencyConfig? Concurrency { get; init; }
+
     /// <summary>
     /// 店铺凭证（规范 §2.3，可选）：base64url(JSON({appId, appSecret, shopId}))，
     /// 经 X-Shop-Credential 头透传，严禁进 JSON-RPC 消息体、日志与 Prompt。
@@ -96,7 +102,72 @@ public sealed class McpServiceConfig
             string.Join(";", (Headers ?? []).OrderBy(kv => kv.Key, StringComparer.Ordinal)
                 .Select(kv => kv.Key + "=" + kv.Value)),
             AutoStart, Builtin ? "1" : "0", EffectiveAuthType, AuthHeaderName ?? string.Empty, AuthKeyId ?? string.Empty,
-            string.IsNullOrWhiteSpace(ShopCredential) ? "0" : "1");
+            string.IsNullOrWhiteSpace(ShopCredential) ? "0" : "1",
+            ToolLoading?.Fingerprint() ?? string.Empty,
+            Concurrency?.Fingerprint() ?? string.Empty);
+}
+
+/// <summary>MCP 服务跨 Agent 并发与冷却控制配置。</summary>
+public sealed class McpConcurrencyConfig
+{
+    public const int DefaultMaxConcurrency = 4;
+    public const int DefaultQueueTimeoutMs = 30_000;
+    public const int DefaultMaxQueueDepth = 32;
+
+    public int MaxConcurrency { get; init; } = DefaultMaxConcurrency;
+    public int MinIntervalMs { get; init; }
+    public int QueueTimeoutMs { get; init; } = DefaultQueueTimeoutMs;
+    public int MaxQueueDepth { get; init; } = DefaultMaxQueueDepth;
+
+    public McpConcurrencyConfig Normalize() => new()
+    {
+        MaxConcurrency = Math.Clamp(MaxConcurrency <= 0 ? DefaultMaxConcurrency : MaxConcurrency, 1, 64),
+        MinIntervalMs = Math.Clamp(MinIntervalMs, 0, 60_000),
+        QueueTimeoutMs = Math.Clamp(QueueTimeoutMs <= 0 ? DefaultQueueTimeoutMs : QueueTimeoutMs, 1_000, 300_000),
+        MaxQueueDepth = Math.Clamp(MaxQueueDepth <= 0 ? DefaultMaxQueueDepth : MaxQueueDepth, 1, 500)
+    };
+
+    public string Fingerprint()
+    {
+        var n = Normalize();
+        return string.Join(":", n.MaxConcurrency, n.MinIntervalMs, n.QueueTimeoutMs, n.MaxQueueDepth);
+    }
+}
+
+/// <summary>MCP 服务按需工具加载配置（避免百级 API 在首轮全量注入上下文）。</summary>
+public sealed class McpToolLoadingConfig
+{
+    public const string ModeEager = "eager";
+    public const string ModeOnDemand = "on_demand";
+    public const string ModeAuto = "auto";
+
+    public string Mode { get; init; } = ModeEager;
+
+    public bool IncludeGeneric { get; init; }
+
+    public string[]? EagerTiers { get; init; }
+
+    public string[]? EagerTools { get; init; }
+
+    public string[]? DeferPrefixes { get; init; }
+
+    public int AutoDeferThreshold { get; init; } = 30;
+
+    public static string NormalizeMode(string? mode) => (mode ?? string.Empty).Trim().ToLowerInvariant() switch
+    {
+        ModeOnDemand => ModeOnDemand,
+        ModeAuto => ModeAuto,
+        _ => ModeEager
+    };
+
+    public string Fingerprint() =>
+        string.Join(":",
+            NormalizeMode(Mode),
+            IncludeGeneric ? "1" : "0",
+            string.Join(",", (EagerTiers ?? []).OrderBy(x => x, StringComparer.Ordinal)),
+            string.Join(",", (EagerTools ?? []).OrderBy(x => x, StringComparer.Ordinal)),
+            string.Join(",", (DeferPrefixes ?? []).OrderBy(x => x, StringComparer.Ordinal)),
+            AutoDeferThreshold.ToString(System.Globalization.CultureInfo.InvariantCulture));
 }
 
 /// <summary>服务运行状态（状态灯口径：绿=Connected 待命，红=Error/Offline 异常，不伪造执行中）。</summary>
@@ -112,12 +183,15 @@ public static class McpServiceState
     public static bool IsActive(string state) => state is not Disabled;
 }
 
-/// <summary>tools/list 抓到的单个工具（含 x-risk 声明，可空）。</summary>
+/// <summary>tools/list 抓到的单个工具（含 x-risk 与 _meta 声明，可空）。</summary>
 public sealed record McpToolInfo(
     string Name,
     string Description,
     string InputSchemaJson,
-    string? DeclaredRisk);
+    string? DeclaredRisk,
+    string? Tier = null,
+    string? Category = null,
+    string? Title = null);
 
 /// <summary>服务的运行时快照（/api/mcp/servers 的数据源）。Url 供管理界面展示声明式地址。</summary>
 public sealed record McpServiceSnapshot(
@@ -139,7 +213,11 @@ public sealed record McpServiceSnapshot(
     string AuthType = "none",
     string? AuthHeaderName = null,
     bool Builtin = false,
-    IReadOnlyList<string>? HeaderKeys = null);
+    IReadOnlyList<string>? HeaderKeys = null,
+    int ActiveCalls = 0,
+    int QueuedCalls = 0,
+    int MaxConcurrency = McpConcurrencyConfig.DefaultMaxConcurrency,
+    int MinIntervalMs = 0);
 
 /// <summary>对账摘要。</summary>
 public sealed record McpReconcileSummary(

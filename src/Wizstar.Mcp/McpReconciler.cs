@@ -116,7 +116,7 @@ public sealed class McpReconciler(McpCatalog catalog, ILogger<McpReconciler> log
             return false;
         }
 
-        var client = catalog.CreateClient(id);
+        var client = catalog.GetSharedClient(id);
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);

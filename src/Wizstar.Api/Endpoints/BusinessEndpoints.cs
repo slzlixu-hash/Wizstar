@@ -1,8 +1,10 @@
 using System.Globalization;
+using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using SqlSugar;
 using Wizstar.Agents.Governance;
 using Wizstar.Api.Pipelines;
+using Wizstar.Api.Tools;
 using Wizstar.Contracts;
 using Wizstar.Data.Entities.Business;
 
@@ -59,8 +61,22 @@ public static class BusinessEndpoints
 
     private static string Stamp(DateTime value) => value.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
 
-    private static string Day(DateTime? value) =>
-        value?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "—";
+    private static JsonElement? TryParseTaskParams(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.ValueKind == JsonValueKind.Object ? doc.RootElement.Clone() : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     public static void MapBusinessEndpoints(this IEndpointRouteBuilder app)
     {
@@ -97,12 +113,23 @@ public static class BusinessEndpoints
                         ? p.SuggestedPrice
                         : priceByProject.GetValueOrDefault(p.Id);
 
-                    // 流程进度：已绑定配方优先，否则按选品来源映射（映射来自 YAML，不写死来源分支）
-                    var recipe = pipelines.Get(p.PipelineId) ?? pipelines.ResolveBySource(p.SelectionSource);
+                    // 流程进度：个人任务不挂工作流（历史数据里的 pipeline_id 一律忽略），
+                    // 其余已绑定配方优先，否则按选品来源映射（映射来自 YAML，不写死来源分支），再应用自定义工序切片
+                    var taskOrigin = string.IsNullOrWhiteSpace(p.TaskOrigin) ? "assigned" : p.TaskOrigin;
+                    var isPersonal = string.Equals(taskOrigin, "personal", StringComparison.OrdinalIgnoreCase);
+                    var baseRecipe = isPersonal
+                        ? null
+                        : pipelines.Get(p.PipelineId) ?? pipelines.ResolveBySource(p.SelectionSource);
+                    var recipe = baseRecipe is null
+                        ? null
+                        : PipelineOrchestrator.ApplyStageSlice(baseRecipe, p.SelectedStagesJson);
                     var stage = recipe?.FindStage(p.CurrentStage) ?? recipe?.FirstStage;
-                    var stageStatus = string.IsNullOrWhiteSpace(p.StageStatus)
-                        ? PipelineStageStatus.Pending
-                        : p.StageStatus;
+                    var selectedStages = PipelineOrchestrator.ParseSelectedStages(p.SelectedStagesJson);
+                    string? stageStatus = isPersonal
+                        ? null
+                        : string.IsNullOrWhiteSpace(p.StageStatus)
+                            ? PipelineStageStatus.Pending
+                            : p.StageStatus;
 
                     return new
                     {
@@ -118,11 +145,18 @@ public static class BusinessEndpoints
                         rawStatus = p.Status,
                         category = p.CategoryName ?? string.Empty,
                         marginRate = p.AvgMarginRate,
+                        createdAt = p.CreatedAt,
                         updatedAt = p.UpdatedAt,
-                        // 工作流进度
-                        pipelineId = recipe?.PipelineId ?? p.PipelineId,
+                        taskOrigin,
+                        parentProjectNo = string.IsNullOrWhiteSpace(p.ParentProjectNo) ? null : p.ParentProjectNo,
+                        selectedStages = selectedStages.Count > 0 ? selectedStages : null,
+                        taskParams = TryParseTaskParams(p.TaskParamsJson),
+                        taskPrompt = string.IsNullOrWhiteSpace(p.TaskPrompt) ? null : p.TaskPrompt,
+                        // 工作流进度（个人任务：无配方、无工序、无状态）
+                        pipelineId = recipe?.PipelineId,
                         pipelineName = recipe?.Name,
                         selectionSource = p.SelectionSource,
+                        triggerSource = recipe?.TriggerSource ?? p.SelectionSource,
                         currentStage = stage?.Code,
                         currentStageName = stage?.Name ?? stage?.Code,
                         stageStatus,
@@ -159,8 +193,13 @@ public static class BusinessEndpoints
             return Results.Ok(ApiEnvelope<object>.Ok(new { stats, rows, total = rows.Count }, string.Empty));
         });
 
-        /* 新建任务：按工作流配方落一条 sku_project（首工序 pending），供指挥官界面派发。 */
-        group.MapPost("/products", (CreateProductTaskRequest? request, ISqlSugarClient db, PipelineCatalog pipelines, HttpContext context) =>
+        /* 新建任务：按工作流配方（可选单步/多步切片）落一条 sku_project，默认自动入队排单。 */
+        group.MapPost("/products", (
+            CreateProductTaskRequest? request,
+            ISqlSugarClient db,
+            PipelineCatalog pipelines,
+            PipelineTaskQueue queue,
+            HttpContext context) =>
         {
             if (request is null || string.IsNullOrWhiteSpace(request.Title))
             {
@@ -168,34 +207,105 @@ public static class BusinessEndpoints
                     ErrorCodes.ValidationError, "任务名称不能为空", context.TraceIdentifier));
             }
 
-            var recipe = pipelines.Get(request.PipelineId);
-            if (recipe is null)
+            // 个人任务（选品 Agent 自建）不走系统工作流：不校验配方、不写 pipeline_id / 首工序，
+            // 任务只是候选池的采集容器（sku_project 一行），推进/审批对它无意义。
+            var isPersonal = string.Equals(request.TaskOrigin?.Trim(), "personal", StringComparison.OrdinalIgnoreCase);
+
+            PipelineRecipe? recipe = null;
+            PipelineStage? first = null;
+            IReadOnlyList<string> selectedStageCodes = [];
+            string? selectedStagesJson = null;
+
+            if (!isPersonal)
             {
-                return Results.BadRequest(ApiEnvelope<object>.Fail(
-                    ErrorCodes.ValidationError, $"工作流配方不存在: {request.PipelineId}", context.TraceIdentifier));
+                var baseRecipe = pipelines.Get(request.PipelineId);
+                if (baseRecipe is null)
+                {
+                    return Results.BadRequest(ApiEnvelope<object>.Fail(
+                        ErrorCodes.ValidationError, $"工作流配方不存在: {request.PipelineId}", context.TraceIdentifier));
+                }
+
+                if (request.SelectedStages is { Count: > 0 })
+                {
+                    var normalized = new List<string>();
+                    foreach (var rawCode in request.SelectedStages)
+                    {
+                        var code = (rawCode ?? string.Empty).Trim();
+                        if (code.Length == 0) continue;
+                        var match = baseRecipe.FindStage(code);
+                        if (match is null)
+                        {
+                            return Results.BadRequest(ApiEnvelope<object>.Fail(
+                                ErrorCodes.ValidationError, $"配方 {baseRecipe.PipelineId} 不包含工序: {code}", context.TraceIdentifier));
+                        }
+                        if (!normalized.Contains(match.Code, StringComparer.Ordinal))
+                        {
+                            normalized.Add(match.Code);
+                        }
+                    }
+
+                    if (normalized.Count > 0)
+                    {
+                        selectedStageCodes = normalized;
+                        selectedStagesJson = JsonSerializer.Serialize(normalized);
+                    }
+                }
+
+                recipe = PipelineOrchestrator.ApplyStageSlice(baseRecipe, selectedStagesJson);
+                first = recipe.FirstStage;
+                if (first is null)
+                {
+                    return Results.BadRequest(ApiEnvelope<object>.Fail(
+                        ErrorCodes.ValidationError, $"配方 {baseRecipe.PipelineId} 没有可执行工序", context.TraceIdentifier));
+                }
             }
 
-            var first = recipe.FirstStage;
-            if (first is null)
+            string? taskParamsJson = null;
+            string? fallbackCategory = null;
+            if (request.TaskParams is { ValueKind: JsonValueKind.Object } paramObj)
             {
-                return Results.BadRequest(ApiEnvelope<object>.Fail(
-                    ErrorCodes.ValidationError, $"配方 {recipe.PipelineId} 没有可执行工序", context.TraceIdentifier));
+                taskParamsJson = paramObj.GetRawText();
+                if (taskParamsJson.Length > 2000)
+                {
+                    return Results.BadRequest(ApiEnvelope<object>.Fail(
+                        ErrorCodes.ValidationError, "taskParams 长度超出 2000 字符上限", context.TraceIdentifier));
+                }
+                if (paramObj.TryGetProperty("categoryPath", out var cp) && cp.ValueKind == JsonValueKind.String)
+                {
+                    fallbackCategory = cp.GetString()?.Trim();
+                }
+                else if (paramObj.TryGetProperty("categoryName", out var cn) && cn.ValueKind == JsonValueKind.String)
+                {
+                    fallbackCategory = cn.GetString()?.Trim();
+                }
             }
+
+            var categoryName = string.IsNullOrWhiteSpace(request.Category)
+                ? (fallbackCategory ?? string.Empty)
+                : request.Category.Trim();
 
             var projectNo = NextProjectNo(db);
             var now = DateTime.Now;
+            var autoEnqueue = !isPersonal && request.AutoEnqueue;
             var entity = new SkuProject
             {
                 ProjectNo = projectNo,
                 BatchId = string.IsNullOrWhiteSpace(request.BatchId) ? string.Empty : request.BatchId.Trim(),
                 Title = request.Title.Trim(),
-                CategoryName = string.IsNullOrWhiteSpace(request.Category) ? string.Empty : request.Category.Trim(),
-                SelectionSource = recipe.TriggerSource,
-                PipelineId = recipe.PipelineId,
-                CurrentStage = first.Code,
-                StageStatus = PipelineStageStatus.Pending,
-                StageNote = "任务已创建，等待推进",
+                CategoryName = categoryName,
+                SelectionSource = isPersonal ? "manual" : recipe!.TriggerSource,
+                PipelineId = recipe?.PipelineId,
+                CurrentStage = first?.Code,
+                StageStatus = isPersonal ? null : PipelineStageStatus.Pending,
+                StageNote = isPersonal
+                    ? "个人任务：仅做选品采集，不走系统工作流"
+                    : autoEnqueue ? "任务已创建并进入自动队列，等待排单执行" : "任务已创建，等待推进",
                 Status = "scouted",
+                TaskOrigin = string.IsNullOrWhiteSpace(request.TaskOrigin) ? "assigned" : request.TaskOrigin.Trim(),
+                SelectedStagesJson = selectedStagesJson,
+                ParentProjectNo = string.IsNullOrWhiteSpace(request.ParentProjectNo) ? null : request.ParentProjectNo.Trim(),
+                TaskParamsJson = taskParamsJson,
+                TaskPrompt = string.IsNullOrWhiteSpace(request.TaskPrompt) ? null : request.TaskPrompt.Trim(),
                 CoverImageUrl = string.Empty,
                 MinCost = 0,
                 SuggestedPrice = 0,
@@ -205,15 +315,37 @@ public static class BusinessEndpoints
             };
 
             db.Insertable(entity).ExecuteCommand();
+            var queued = autoEnqueue && queue.Enqueue(projectNo);
 
             return Results.Ok(ApiEnvelope<object>.Ok(new
             {
                 id = projectNo,
                 title = entity.Title,
-                pipelineId = recipe.PipelineId,
-                pipelineName = recipe.Name,
-                currentStage = first.Code,
-                currentStageName = first.Name ?? first.Code,
+                taskOrigin = isPersonal ? "personal" : "assigned",
+                workflowBound = !isPersonal,
+                pipelineId = recipe?.PipelineId,
+                pipelineName = recipe?.Name,
+                selectedStages = selectedStageCodes.Count > 0 ? selectedStageCodes : null,
+                parentProjectNo = entity.ParentProjectNo,
+                currentStage = first?.Code,
+                currentStageName = first?.Name ?? first?.Code,
+                queued,
+            }, context.TraceIdentifier));
+        });
+
+        /* 抖店罗盘类目实时同步（零长存储，每次强制向探针拉取最新类目树） */
+        group.MapPost("/compass/categories/sync", async (
+            CompassCategoryService categoryService,
+            HttpContext context,
+            CancellationToken ct) =>
+        {
+            var result = await categoryService.FetchTreeAsync(forceRefresh: true, ct).ConfigureAwait(false);
+            return Results.Ok(ApiEnvelope<object>.Ok(new
+            {
+                roots = result.Roots,
+                totalNodes = result.TotalNodes,
+                leafCount = result.LeafCount,
+                syncedAt = result.SyncedAt,
             }, context.TraceIdentifier));
         });
 
@@ -314,66 +446,6 @@ public static class BusinessEndpoints
                     value = Num(orders.Count(o => !string.IsNullOrEmpty(o.AftersaleStatus) && o.AftersaleStatus != "none")),
                     unit = "单"
                 },
-            };
-
-            return Results.Ok(ApiEnvelope<object>.Ok(new { stats, rows, total = rows.Count }, string.Empty));
-        });
-
-        /* ------------------------------ 店铺管理 ------------------------------ */
-        group.MapGet("/shops", (ISqlSugarClient db, [FromQuery] string? keyword) =>
-        {
-            var shops = db.Queryable<StoreInstance>().ToList();
-            var orders = db.Queryable<EcomOrder>().ToList();
-            var today = DateTime.Today;
-
-            var gmvByShop = orders
-                .Where(o => (o.PaidAt ?? o.CreatedAt) >= today)
-                .GroupBy(o => o.ShopId)
-                .ToDictionary(g => g.Key, g => g.Sum(o => o.OrderAmount));
-
-            var rows = shops
-                .OrderBy(s => s.ShopId)
-                .Select(s =>
-                {
-                    var auth = (s.AuthStatus ?? string.Empty).ToLowerInvariant() switch
-                    {
-                        "valid" => ("授权正常", "green"),
-                        "expiring" => ("即将到期", "amber"),
-                        "expired" => ("已过期", "rose"),
-                        _ => ("未授权", "slate"),
-                    };
-                    return new
-                    {
-                        id = s.ShopId,
-                        name = s.ShopName,
-                        platform = Platform(s.Platform),
-                        auth = auth.Item1,
-                        tone = auth.Item2,
-                        rawAuth = s.AuthStatus,
-                        expire = Day(s.LastSyncAt),
-                        gmv = Money(gmvByShop.GetValueOrDefault(s.ShopId)),
-                        listingLimit = s.DailyListingLimit,
-                        dsr = s.DsrScore,
-                    };
-                })
-                .ToList();
-
-            if (!string.IsNullOrWhiteSpace(keyword))
-            {
-                var kw = keyword.Trim();
-                rows = rows.Where(r =>
-                        r.name.Contains(kw, StringComparison.OrdinalIgnoreCase) ||
-                        r.platform.Contains(kw, StringComparison.OrdinalIgnoreCase) ||
-                        r.id.Contains(kw, StringComparison.OrdinalIgnoreCase))
-                    .ToList();
-            }
-
-            var stats = new object[]
-            {
-                new { label = "已绑定店铺", value = Num(shops.Count), unit = "家" },
-                new { label = "授权正常", value = Num(shops.Count(s => string.Equals(s.AuthStatus, "valid", StringComparison.OrdinalIgnoreCase))), unit = "家" },
-                new { label = "今日 GMV", value = Money(gmvByShop.Values.Sum()).Replace("¥", "¥"), unit = "" },
-                new { label = "临期授权", value = Num(shops.Count(s => string.Equals(s.AuthStatus, "expired", StringComparison.OrdinalIgnoreCase))), unit = "家" },
             };
 
             return Results.Ok(ApiEnvelope<object>.Ok(new { stats, rows, total = rows.Count }, string.Empty));

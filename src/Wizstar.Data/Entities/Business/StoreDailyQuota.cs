@@ -29,7 +29,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="shop_id")]           
+           [SugarColumn(ColumnName="shop_id", Length=64)]           
            public string ShopId {get;set;}
 
            /// <summary>

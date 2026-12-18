@@ -259,6 +259,7 @@ function attach(options = {}) {
         version: m.version || null
       };
       sendJson({ type: 'HELLO_ACK', generation, heartbeatMs: HEARTBEAT_INTERVAL_MS });
+      drain();
       return;
     }
 
@@ -340,12 +341,21 @@ function attach(options = {}) {
 
   /**
    * 下发一条指令并等待探针回包。串行执行，超时 20s。
+   * 若 socket 已连上但正处于短暂 HELLO 握手中，最多等待 HELLO_TIMEOUT_MS 后再判离线。
    * @returns {Promise<*>} 探针回传的 payload
    */
-  function send(action, params = {}, timeoutMs = PROBE_TIMEOUT_MS) {
+  async function send(action, params = {}, timeoutMs = PROBE_TIMEOUT_MS) {
+    try { assertAllowedUrl(params); } catch (e) { return Promise.reject(e); }
+
+    if (socket && !socket.destroyed && !helloed) {
+      const deadline = Date.now() + HELLO_TIMEOUT_MS;
+      while (socket && !socket.destroyed && !helloed && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 80));
+      }
+    }
+
     const st = state();
     if (!st.connected) return Promise.reject(new Error(st.reason || '探针未连接'));
-    try { assertAllowedUrl(params); } catch (e) { return Promise.reject(e); }
 
     const commandId = 'cmd-' + crypto.randomBytes(10).toString('hex');
     return new Promise((resolve, reject) => {
@@ -404,6 +414,7 @@ function attach(options = {}) {
     lastSeen = Date.now();
 
     sock.on('data', (chunk) => {
+      if (socket !== sock) return;
       try {
         const messages = decoder.push(chunk);
         for (const m of messages) onFrame(m);
@@ -412,7 +423,7 @@ function attach(options = {}) {
         teardown('帧解析异常：' + e.message);
       }
     });
-    sock.on('error', () => teardown('探针连接异常'));
+    sock.on('error', () => { if (socket === sock) teardown('探针连接异常'); });
     sock.on('close', () => { if (socket === sock) teardown('探针连接关闭'); });
 
     // 动态握手：先发 CHALLENGE，5s 内等 HELLO

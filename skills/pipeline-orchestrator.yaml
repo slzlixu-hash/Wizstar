@@ -7,10 +7,14 @@ code: pipeline-orchestrator
 name: 流水线调度
 description: 拆解目标并定位当前流水线阻塞点，给出下一道工序与责任人
 agent: commander
+category: 流程调度
 enabled: true
 trigger_mode: both
 allowed_tools:
 - builtin.get_workspace_status
+- builtin.query_result
+- delegate.list_specialists
+- delegate.dispatch_agent
 prompt: >-
   你是指挥官的「流水线调度」SOP：
 

@@ -13,6 +13,11 @@
  *   C. Request body 改写：fetch 入参为 Request 对象时，clone().text() 读取自身 body 并重建 Request，
  *      修复原版「只改 init.body、不改 Request.body」导致 POST 场景静默失效的问题。
  *   D. PAGE_FETCH 域名白名单锁死：仅允许 compass.jinritemai.com，杜绝任意页面脚本借会话访问外部域名。
+ *   E. XHR/fetch 改为「原型级链式 hook」，绝不覆盖 XMLHttpRequest 实例方法、也不锁 window.XMLHttpRequest：
+ *      罗盘 a_bogus SDK hook 了 XHR.prototype.open/send，靠 this.secureOpenArgs 记录原始 URL 再算签名。
+ *      旧版 (2026-11-23 前) 用实例级包装类覆盖 open/send + writable:false 锁 window，
+ *      会遮蔽 SDK 的原型 hook → a_bogus 缺失 → 切榜请求全部返回 st=11001「网络不稳定」（CDP 抓包实锤）。
+ *      现改为直接在 prototype 上追加一层 wrapper，保存并链式调用原函数，保持 SDK 注入链完整。
  *
  * 凭证红线：绝不读取 / 回传 document.cookie、Authorization、Set-Cookie。
  * Cookie 仅由浏览器在 fetch 时自动携带，脚本不接触。
@@ -130,6 +135,15 @@
     try { return ALLOWED_HOSTS.includes(new URL(toHref(url)).hostname); } catch (_) { return false; }
   }
 
+  /**
+   * 普通赋值安装 fetch hook（不再用 writable:false 锁死）。
+   * 榜单请求走 XHR（prototype hook），fetch 仅作兜底；即使被 SDK 覆盖也不影响榜单捕获。
+   */
+  function installHook(name, replacement) {
+    try { window[name] = replacement; return window[name] === replacement; }
+    catch (_) { return false; }
+  }
+
   function deepMerge(base, patch) {
     const out = (base && typeof base === 'object' && !Array.isArray(base)) ? { ...base } : {};
     if (!patch || typeof patch !== 'object') return out;
@@ -178,109 +192,98 @@
     return typeof text === 'string' && text.length > MAX_BODY_CHARS ? text.slice(0, MAX_BODY_CHARS) : text;
   }
 
-  // ------------------------------------------------------------- XHR 劫持
+  // ------------------------------------------------------------- XHR 劫持（原型级链式 hook）
+  // 【重要】绝不覆盖实例方法、绝不改 window.XMLHttpRequest、绝不在 open 里改 URL：
+  //   罗盘 a_bogus SDK hook 了 XHR.prototype.open/send，靠 this.secureOpenArgs 记录原始 URL 算签名。
+  //   旧版实例级包装类在 open/send 上覆盖 + writable:false 锁 window → 遮蔽 SDK → a_bogus 缺失 → st=11001。
+  //   现在只在 prototype 上追加一层 wrapper，保存并链式调用当时的原函数（含 SDK 的 wrapper），保持签名链完整。
+  //   类目/筛选参数改由页面 UI 驱动注入（SELECT_CATEGORY / 榜单自带 query），本层只负责「读响应」。
+  const XHRProto = window.XMLHttpRequest && window.XMLHttpRequest.prototype;
+  const HOOK_TAG = '__wzHooked';
+  let xhrHooked = false;
 
-  const NativeXHR = window.XMLHttpRequest;
-  function PatchedXHR() {
-    const xhr = new NativeXHR();
-    let method = 'GET';
-    let href = '';
-    let rule = null;
+  /**
+   * 在 XHR.prototype 上挂一层只读 wrapper，base 是当前（可能已被 SDK hook 过的）open/send。
+   * 链式调用 base → SDK 的 a_bogus 注入链完整；本层只在 loadend 读响应，不改 URL/body。
+   * 用 HOOK_TAG 标记，供守护逻辑检测是否被后续 SDK 覆盖。
+   */
+  function installXHRHook() {
+    if (!XHRProto) return false;
+    const baseOpen = XHRProto.open;
+    const baseSend = XHRProto.send;
+    if (typeof baseOpen !== 'function' || typeof baseSend !== 'function') return false;
+    if (baseOpen[HOOK_TAG] && baseSend[HOOK_TAG]) return true; // 已是我们的 wrapper
 
-    const nativeOpen = xhr.open;
-    xhr.open = function (m, u, ...rest) {
-      method = String(m || 'GET').toUpperCase();
-      href = toHref(u);
-      if (!isCategory(href)) {
-        rule = findRule(href, method);
-        if (rule) href = applyQuery(href, rule.request && rule.request.query);
-      }
-      return nativeOpen.call(this, method, href, ...rest);
+    const wrappedOpen = function (m, u, ...rest) {
+      try {
+        this.__wzMethod = String(m || 'GET').toUpperCase();
+        this.__wzUrl = toHref(u);
+        this.__wzRule = isCategory(this.__wzUrl) ? null : findRule(this.__wzUrl, this.__wzMethod);
+      } catch (_) { /* 记录失败不影响请求 */ }
+      return baseOpen.call(this, m, u, ...rest);
     };
-
-    const nativeSend = xhr.send;
-    xhr.send = function (body) {
-      let payload = body;
-      if (rule && rule.request && rule.request.body) payload = rewriteBody(body, rule);
-      xhr.addEventListener('loadend', () => {
-        try {
-          const text = truncate(xhr.responseText || '');
-          const data = parseText(text, xhr.getResponseHeader && xhr.getResponseHeader('content-type'));
-          if (isCategory(href)) {
-            window.__cate_list__ = data;
-            post('CATEGORY_DATA', { data }, safeMeta('xhr', method, href, xhr.status));
-          } else if (rule && (rule.captureResponse !== false)) {
-            post('API_RESPONSE', { data }, safeMeta('xhr', method, href, xhr.status, rule.id));
-          }
-        } catch (_) { /* 捕获失败不影响页面自身请求 */ }
-      });
-      return nativeSend.call(this, payload);
+    const wrappedSend = function (body) {
+      try {
+        this.addEventListener('loadend', () => {
+          try {
+            const u = this.__wzUrl || '';
+            const rule = this.__wzRule;
+            const method = this.__wzMethod || 'GET';
+            const text = truncate(this.responseText || '');
+            const data = parseText(text, this.getResponseHeader && this.getResponseHeader('content-type'));
+            if (isCategory(u)) {
+              window.__cate_list__ = data;
+              post('CATEGORY_DATA', { data }, safeMeta('xhr', method, u, this.status));
+            } else if (rule && rule.captureResponse !== false) {
+              post('API_RESPONSE', { data }, safeMeta('xhr', method, u, this.status, rule.id));
+            }
+          } catch (_) { /* 捕获失败不影响页面自身请求 */ }
+        });
+      } catch (_) { /* addEventListener 失败不影响请求 */ }
+      return baseSend.call(this, body);
     };
-    return xhr;
+    wrappedOpen[HOOK_TAG] = true;
+    wrappedSend[HOOK_TAG] = true;
+    try {
+      XHRProto.open = wrappedOpen;
+      XHRProto.send = wrappedSend;
+      return true;
+    } catch (_) { return false; }
   }
-  PatchedXHR.prototype = NativeXHR.prototype;
-  Object.defineProperty(PatchedXHR, 'UNSENT', { value: 0 });
-  window.XMLHttpRequest = PatchedXHR;
+
+  xhrHooked = installXHRHook();
+
+  // 守护：罗盘 a_bogus SDK 在页面运行期才加载并覆盖 XHR.prototype.open/send。
+  // 若我们在 document_start 挂的 wrapper 被覆盖（openHasWz=false），定时用「当前的 SDK wrapper」
+  // 作为 base 重新挂一层，确保最终链为：我们的只读 wrapper → SDK 签名 wrapper → 原生。
+  // 只在检测到覆盖时才重挂，避免无限叠加；重挂后立即捕获，且 base 带 SDK 签名逻辑 → a_bogus 不受影响。
+  if (XHRProto) {
+    const guardTimer = setInterval(() => {
+      try {
+        if (!XHRProto.open[HOOK_TAG] || !XHRProto.send[HOOK_TAG]) {
+          if (installXHRHook()) xhrHooked = true;
+        }
+      } catch (_) { /* 守护异常不影响页面 */ }
+    }, 800);
+    // 页面卸载时清理定时器（避免 SPA 切换泄漏）
+    window.addEventListener('pagehide', () => clearInterval(guardTimer), { once: true });
+  }
 
   // ------------------------------------------------------------- fetch 劫持
 
   const nativeFetch = window.fetch.bind(window);
 
-  /** 归一化 fetch 入参：Request 对象 → [rewrittenUrl, rewrittenInit]（含 Request 自身 body）。 */
-  async function normalizeFetchInput(input, init, rule) {
-    let url = typeof input === 'string' ? input : (input && input.url) || '';
-    let options = init ? { ...init } : {};
-    url = applyQuery(url, rule && rule.request && rule.request.query);
-
-    if (typeof Request !== 'undefined' && input instanceof Request) {
-      let body = options.body;
-      if (body === undefined) {
-        try { body = await input.clone().text(); } catch (_) { body = undefined; }
-      }
-      // 关键修复：Request 自身的 body 也参与改写，而非只改 init.body
-      if (body !== undefined && body !== null && rule && rule.request && rule.request.body) {
-        body = rewriteBody(body, rule);
-      }
-      options = {
-        method: input.method,
-        headers: input.headers,
-        credentials: input.credentials,
-        cache: input.cache,
-        mode: input.mode,
-        redirect: input.redirect,
-        referrer: input.referrer,
-        referrerPolicy: input.referrerPolicy,
-        integrity: input.integrity,
-        keepalive: input.keepalive,
-        signal: input.signal,
-        ...options,
-        body
-      };
-      return [url, options];
-    }
-
-    if (options.body !== undefined && options.body !== null && rule && rule.request && rule.request.body) {
-      options.body = rewriteBody(options.body, rule);
-    }
-    return [url, options];
-  }
-
-  window.fetch = async function (input, init) {
+  // fetch 也改为「只捕获不改请求」：链式调用原生 fetch，不改写 URL/body，保护页面签名。
+  // 普通赋值安装（不锁 writable:false），榜单走 XHR，fetch 被 SDK 覆盖也不影响主链路。
+  const patchedFetch = async function (input, init) {
     const rawUrl = typeof input === 'string' ? input : (input && input.url) || '';
     const method = (init && init.method) || (input && input.method) || 'GET';
     const category = isCategory(rawUrl);
     const rule = category ? null : findRule(rawUrl, method);
 
-    let args;
+    const response = await nativeFetch(input, init);
     try {
-      args = await normalizeFetchInput(input, init, rule);
-    } catch (_) {
-      args = [input, init];
-    }
-
-    const response = await nativeFetch(...args);
-    try {
-      const finalUrl = toHref(args[0]);
+      const finalUrl = toHref(rawUrl);
       const clone = response.clone();
       const text = truncate(await clone.text());
       const data = parseText(text, response.headers && response.headers.get && response.headers.get('content-type'));
@@ -293,6 +296,13 @@
     } catch (_) { /* 捕获失败不影响页面自身请求 */ }
     return response;
   };
+  const fetchHooked = installHook('fetch', patchedFetch);
+
+  // 供真机诊断：console 与页面全局对象均可看到 hook 是否锁成功（不含任何凭证）
+  window.__wizstar_hook_status__ = { xhr: xhrHooked, fetch: fetchHooked, at: Date.now() };
+  if (!xhrHooked || !fetchHooked) {
+    console.warn('[Wizstar] hook 锁定失败（属性不可配置），捕获可能不可用：', window.__wizstar_hook_status__);
+  }
 
   // ------------------------------------------------------------- 消息入口（严格 type 分流）
 
@@ -342,7 +352,33 @@
           });
           return;
         }
-        const init = { credentials: 'include', method: (msg.init && msg.init.method) || 'GET', ...(msg.init || {}) };
+        const method = String((msg.init && msg.init.method) || 'GET').toUpperCase();
+        if (msg.init && msg.init.viaXhr && typeof window.XMLHttpRequest === 'function') {
+          try {
+            const xhrResult = await new Promise((resolve) => {
+              const xhr = new window.XMLHttpRequest();
+              xhr.withCredentials = true;
+              xhr.open(method, url, true);
+              xhr.addEventListener('loadend', () => {
+                const status = Number(xhr.status) || 0;
+                resolve({
+                  ok: status >= 200 && status < 300,
+                  status,
+                  body: truncate(xhr.responseText || '')
+                });
+              });
+              xhr.addEventListener('error', () => {
+                resolve({ ok: false, status: 0, error: 'XHR 请求失败' });
+              });
+              xhr.send(msg.init && msg.init.body ? msg.init.body : null);
+            });
+            post('PAGE_FETCH_RESULT', { requestId, ...xhrResult });
+          } catch (e) {
+            post('PAGE_FETCH_RESULT', { requestId, ok: false, status: 0, error: String(e && e.message || e) });
+          }
+          break;
+        }
+        const init = { credentials: 'include', method, ...(msg.init || {}) };
         try {
           const response = await nativeFetch(url, init);
           const body = truncate(await response.text());

@@ -19,8 +19,9 @@ public static class SkillEndpoints
             var skills = catalog.All();
             if (!string.IsNullOrWhiteSpace(agent))
             {
+                var target = agent.Trim();
                 skills = skills
-                    .Where(s => string.Equals(s.Agent, agent.Trim(), StringComparison.OrdinalIgnoreCase))
+                    .Where(s => SkillRules.AppliesToAgent(s, target))
                     .ToList();
             }
             return Results.Ok(ApiEnvelope<object>.Ok(new
@@ -31,18 +32,20 @@ public static class SkillEndpoints
             }, context.TraceIdentifier));
         });
 
-        /* 工具切片目录：内置 + 全部 MCP 工具，供可视化勾选。 */
+        /* 工具切片目录：内置 + 全部 MCP + Api 层复合工具，供可视化勾选。
+           kind 标记来源类别（mcp/builtin/api），供前端把「MCP 服务」与「其它工具」分区展示。 */
         group.MapGet("/tools", (IEnumerable<IToolProvider> providers, HttpContext context) =>
         {
             var tools = providers
-                .SelectMany(p => p.ListTools())
-                .Select(t => new
+                .SelectMany(p => p.ListTools().Select(t => new { Provider = p, Tool = t }))
+                .Select(x => new
                 {
-                    serverId = t.ServerId,
-                    name = t.Name,
-                    canonical = t.ServerId + "." + t.Name,
-                    description = t.Description,
-                    declaredRisk = t.DeclaredRisk,
+                    serverId = x.Tool.ServerId,
+                    name = x.Tool.Name,
+                    canonical = x.Tool.ServerId + "." + x.Tool.Name,
+                    description = x.Tool.Description,
+                    declaredRisk = x.Tool.DeclaredRisk,
+                    kind = x.Provider.Kind,
                 })
                 .OrderBy(t => t.serverId)
                 .ThenBy(t => t.name)
@@ -105,6 +108,28 @@ public static class SkillEndpoints
             return Results.Ok(ApiEnvelope<object>.Ok(skill, context.TraceIdentifier));
         });
 
+        group.MapPost("/{code}/install", (string code, SkillInstallRequest? request, SkillStore store, HttpContext context) =>
+        {
+            if (string.IsNullOrWhiteSpace(request?.AgentKey))
+            {
+                return Results.BadRequest(ApiEnvelope<object>.Fail(
+                    ErrorCodes.ValidationError, "缺少 agentKey", context.TraceIdentifier));
+            }
+            var skill = store.InstallToAgent(code, request.AgentKey);
+            return Results.Ok(ApiEnvelope<object>.Ok(skill, context.TraceIdentifier));
+        });
+
+        group.MapDelete("/{code}/install", (string code, string? agentKey, SkillStore store, HttpContext context) =>
+        {
+            if (string.IsNullOrWhiteSpace(agentKey))
+            {
+                return Results.BadRequest(ApiEnvelope<object>.Fail(
+                    ErrorCodes.ValidationError, "缺少 agentKey", context.TraceIdentifier));
+            }
+            var skill = store.UninstallFromAgent(code, agentKey);
+            return Results.Ok(ApiEnvelope<object>.Ok(skill, context.TraceIdentifier));
+        });
+
         group.MapPost("/preview", (SkillDefinition? draft, SkillStore store, HttpContext context) =>
         {
             if (draft is null)
@@ -134,5 +159,7 @@ public static class SkillEndpoints
 }
 
 public sealed record SkillToggleRequest(bool? Enabled);
+
+public sealed record SkillInstallRequest(string? AgentKey);
 
 public sealed record SkillParseRequest(string? Yaml);

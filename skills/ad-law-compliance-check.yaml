@@ -7,6 +7,7 @@ code: ad-law-compliance-check
 name: 广告法合规自检
 description: 检查标题、详情页与直播话术中的极限词与违规承诺
 agent: creative
+category: 内容与合规
 enabled: true
 trigger_mode: chat
 allowed_tools: []

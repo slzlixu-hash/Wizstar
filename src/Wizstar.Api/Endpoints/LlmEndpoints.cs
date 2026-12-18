@@ -280,7 +280,8 @@ public static class LlmEndpoints
             bindings = agentViews,
             chatMode = chat.Mode,
             chatOfflineReason = chat.OfflineReason,
-            providerCount = providers.Count
+            providerCount = providers.Count,
+            maxResultChars = chat.GetEffectiveMaxResultChars(),
         };
     }
 

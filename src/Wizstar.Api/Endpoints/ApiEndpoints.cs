@@ -8,6 +8,7 @@ using Wizstar.Agents.Governance;
 using Wizstar.Agents.Ledger;
 using Wizstar.Agents.Profiles;
 using Wizstar.Agents.Runtime;
+using Wizstar.Agents.Tools;
 using Wizstar.Api.Services;
 using Wizstar.Contracts;
 using Wizstar.Data.Entities;
@@ -43,6 +44,10 @@ public static class AgentEndpoints
                 allowedTools = profile.AllowedTools,
                 avatar = profile.AvatarName,
                 tone = profile.Tone,
+                category = profile.Category,
+                style = profile.Style,
+                autoLearnSkill = profile.AutoLearnSkill,
+                builtin = profile.Builtin,
                 quickPrompts = profile.QuickPromptList,
                 systemPromptPreview = profile.SystemPrompt.Length > 120
                     ? profile.SystemPrompt[..120] + "…"
@@ -101,7 +106,130 @@ public static class AgentEndpoints
             return Results.Ok(ApiEnvelope<object>.Ok(new { stats, total = profiles.Count, enabled }, string.Empty));
         });
 
-        /* 单个 Agent 完整配置（含完整 systemPrompt，供「查看配置」使用）。 */
+        /* 市场预设专家模板（含官方电商场景模板，支持一键克隆到我的专家）。 */
+        group.MapGet("/templates", (AgentStore store, PluginCatalogService plugins) =>
+        {
+            var pluginNames = plugins.ListCatalog().ToDictionary(p => p.Id, p => p.Name, StringComparer.OrdinalIgnoreCase);
+            var list = store.GetTemplates().Select(t => new
+            {
+                key = t.Key,
+                displayName = t.DisplayName,
+                category = t.Category,
+                style = t.Style,
+                tone = t.Tone,
+                avatar = t.Avatar,
+                description = t.Description,
+                recommendedPlugins = t.RecommendedPlugins.Select(id => new
+                {
+                    id,
+                    name = pluginNames.TryGetValue(id, out var n) ? n : id
+                }),
+                recommendedSkills = t.RecommendedSkills,
+                quickPrompts = t.QuickPrompts,
+                official = t.Official,
+            });
+            return Results.Ok(ApiEnvelope<object>.Ok(list, string.Empty));
+        });
+
+        /* 新建专家：支持指定插件 IDs 与初始技能，自动展开 allowedTools 并写回 agents.yaml。 */
+        group.MapPost("/", (
+            CreateExpertRequest? request,
+            AgentStore store,
+            PluginCatalogService plugins,
+            Wizstar.Api.Skills.SkillStore skillStore,
+            HttpContext http) =>
+        {
+            if (request is null)
+            {
+                return Results.BadRequest(ApiEnvelope<object>.Fail(
+                    ErrorCodes.ValidationError, "请求体不能为空", http.TraceIdentifier));
+            }
+
+            var allowed = request.AllowedTools is { Count: > 0 }
+                ? request.AllowedTools
+                : plugins.ResolveAllowedToolsForPlugins(request.Plugins ?? []);
+
+            var created = store.Create(new AgentCreateDraft(
+                request.Key,
+                request.DisplayName,
+                request.Description,
+                request.Category,
+                request.Style,
+                request.Tone,
+                request.Avatar,
+                request.SystemPrompt,
+                allowed,
+                request.MaxSteps,
+                request.Enabled,
+                request.AutoLearnSkill,
+                request.QuickPrompts));
+
+            foreach (var skillCode in (request.Skills ?? []).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    skillStore.InstallToAgent(skillCode.Trim(), created.Key);
+                }
+                catch (ApiException)
+                {
+                    // 忽略不存在的推荐技能，不阻断专家创建
+                }
+            }
+
+            return Results.Ok(ApiEnvelope<object>.Ok(ToDetailDto(created), http.TraceIdentifier));
+        });
+
+        /* 从市场模板或既有专家一键派生新专家。 */
+        group.MapPost("/from-template", (
+            CloneTemplateRequest? request,
+            AgentStore store,
+            PluginCatalogService plugins,
+            Wizstar.Api.Skills.SkillStore skillStore,
+            HttpContext http) =>
+        {
+            if (request is null || string.IsNullOrWhiteSpace(request.TemplateKey))
+            {
+                return Results.BadRequest(ApiEnvelope<object>.Fail(
+                    ErrorCodes.ValidationError, "缺少 templateKey", http.TraceIdentifier));
+            }
+
+            var created = store.CloneFromTemplate(
+                request.TemplateKey,
+                request.CustomKey,
+                request.CustomName,
+                plugins.ResolveAllowedToolsForPlugins);
+
+            var template = store.GetTemplates()
+                .FirstOrDefault(t => string.Equals(t.Key, request.TemplateKey, StringComparison.OrdinalIgnoreCase));
+            if (template is not null)
+            {
+                foreach (var code in template.RecommendedSkills)
+                {
+                    try { skillStore.InstallToAgent(code, created.Key); } catch (ApiException) { }
+                }
+            }
+
+            return Results.Ok(ApiEnvelope<object>.Ok(ToDetailDto(created), http.TraceIdentifier));
+        });
+
+        /* 对话式 / 引导式专家架构师：根据自然语言描述实时设计或微调专家蓝图。 */
+        group.MapPost("/architect/chat", async (
+            ArchitectChatRequest? request,
+            ExpertArchitectService architect,
+            HttpContext http,
+            CancellationToken ct) =>
+        {
+            if (request is null)
+            {
+                return Results.BadRequest(ApiEnvelope<object>.Fail(
+                    ErrorCodes.ValidationError, "请求体不能为空", http.TraceIdentifier));
+            }
+
+            var result = await architect.DesignAsync(request.Messages ?? [], request.CurrentDraft, ct).ConfigureAwait(false);
+            return Results.Ok(ApiEnvelope<object>.Ok(result, http.TraceIdentifier));
+        });
+
+        /* 单个 Agent 完整配置（含完整 systemPrompt，供「查看配置 / 专家设置」使用）。 */
         group.MapGet("/{key}", (string key, AgentCatalog catalog) =>
         {
             var profile = catalog.Find(key);
@@ -111,21 +239,51 @@ public static class AgentEndpoints
                     ErrorCodes.ValidationError, $"名册中不存在 Agent: {key}", string.Empty));
             }
 
-            return Results.Ok(ApiEnvelope<object>.Ok(new
-            {
-                key = profile.Key,
-                name = profile.Name,
-                displayName = profile.DisplayName,
-                description = profile.Description,
-                enabled = profile.Enabled,
-                maxSteps = profile.MaxSteps,
-                allowedTools = profile.AllowedTools,
-                avatar = profile.AvatarName,
-                tone = profile.Tone,
-                quickPrompts = profile.QuickPromptList,
-                systemPrompt = profile.SystemPrompt,
-            }, string.Empty));
+            return Results.Ok(ApiEnvelope<object>.Ok(ToDetailDto(profile), string.Empty));
         });
+
+        /* 更新专家身份 / 风格 / 人设 / 自动提炼 Skill 开关。 */
+        group.MapPut("/{key}", (string key, UpdateExpertRequest? request, AgentStore store, HttpContext http) =>
+        {
+            if (request is null)
+            {
+                return Results.BadRequest(ApiEnvelope<object>.Fail(
+                    ErrorCodes.ValidationError, "请求体不能为空", http.TraceIdentifier));
+            }
+
+            var updated = store.Update(key, new AgentUpdateDraft(
+                request.DisplayName,
+                request.Description,
+                request.Category,
+                request.Style,
+                request.Tone,
+                request.Avatar,
+                request.SystemPrompt,
+                request.AllowedTools,
+                request.MaxSteps,
+                request.Enabled,
+                request.AutoLearnSkill,
+                request.QuickPrompts));
+
+            return Results.Ok(ApiEnvelope<object>.Ok(ToDetailDto(updated), http.TraceIdentifier));
+        });
+
+        /* 删除自定义专家（内置专家受保护不可删除）。 */
+        group.MapDelete("/{key}", (string key, AgentStore store, HttpContext http) =>
+        {
+            var removed = store.Delete(key);
+            return removed
+                ? Results.Ok(ApiEnvelope<object>.Ok(new { key, removed = true }, http.TraceIdentifier))
+                : Results.NotFound(ApiEnvelope<object>.Fail(
+                    ErrorCodes.ValidationError, $"名册中不存在 Agent: {key}", http.TraceIdentifier));
+        });
+
+        /* 专家「插件」Tab：能力包级列表与单开关一键保存。 */
+        group.MapGet("/{key}/plugins", (string key, PluginCatalogService plugins, HttpContext http) =>
+            Results.Ok(ApiEnvelope<object>.Ok(plugins.ListForAgent(key), http.TraceIdentifier)));
+
+        group.MapPut("/{key}/plugins", (string key, AgentPluginsRequest? request, PluginCatalogService plugins, HttpContext http) =>
+            Results.Ok(ApiEnvelope<object>.Ok(plugins.SetAgentPlugins(key, request?.Plugins ?? []), http.TraceIdentifier)));
 
         /* Agent 级 MCP 工具切片：读取该 Agent 的精确授权覆盖。 */
         group.MapGet("/{key}/mcp-slices", (string key, AgentCatalog catalog, AgentMcpPolicyStore store) =>
@@ -218,19 +376,24 @@ public static class AgentEndpoints
             string key,
             ChatRequest request,
             HttpContext http,
+            AgentCatalog catalog,
             AgentRunner runner,
             IConversationStore conversations,
             AgentMemoryService memory,
             CancellationToken ct) =>
         {
+            var route = AgentDirectRouter.TryRoute(catalog, key, request.Message, request.SkillKey, request.RouteMode);
+            var targetKey = route.TargetAgentKey;
+            var effectiveMessage = route.EffectiveMessage;
+
             // 显式 tags 优先；聊天未指定时按消息里的规则标签做轻量命中（如「保温杯」）
             var tags = request.Tags is { Count: > 0 }
                 ? request.Tags
-                : memory.InferTagsFromMessage(key, request.Message);
+                : memory.InferTagsFromMessage(targetKey, effectiveMessage);
             var options = new AgentRunOptions(
-                key,
+                targetKey,
                 conversations.NormalizeConversationId(request.ConversationId),
-                request.Message ?? string.Empty,
+                effectiveMessage,
                 (request.Attachments ?? [])
                     .Where(a => a is not null && !string.IsNullOrWhiteSpace(a.Name))
                     .Select(a => new AgentAttachment(a.Name!.Trim(), a.Mime, a.Size, a.Text))
@@ -276,14 +439,71 @@ public static class AgentEndpoints
             return Results.Empty;
         });
     }
+
+    private static object ToDetailDto(AgentProfile profile) => new
+    {
+        key = profile.Key,
+        name = profile.Name,
+        displayName = profile.DisplayName,
+        description = profile.Description,
+        enabled = profile.Enabled,
+        maxSteps = profile.MaxSteps,
+        allowedTools = profile.AllowedTools,
+        avatar = profile.AvatarName,
+        tone = profile.Tone,
+        category = profile.Category,
+        style = profile.Style,
+        autoLearnSkill = profile.AutoLearnSkill,
+        builtin = profile.Builtin,
+        quickPrompts = profile.QuickPromptList,
+        systemPrompt = profile.SystemPrompt,
+    };
 }
+
+public sealed record CreateExpertRequest(
+    string? Key,
+    string? DisplayName,
+    string? Description,
+    string? Category = null,
+    string? Style = null,
+    string? Tone = null,
+    string? Avatar = null,
+    string? SystemPrompt = null,
+    List<string>? Plugins = null,
+    List<string>? Skills = null,
+    List<string>? AllowedTools = null,
+    int? MaxSteps = null,
+    bool? Enabled = null,
+    bool? AutoLearnSkill = null,
+    List<string>? QuickPrompts = null);
+
+public sealed record UpdateExpertRequest(
+    string? DisplayName = null,
+    string? Description = null,
+    string? Category = null,
+    string? Style = null,
+    string? Tone = null,
+    string? Avatar = null,
+    string? SystemPrompt = null,
+    List<string>? AllowedTools = null,
+    int? MaxSteps = null,
+    bool? Enabled = null,
+    bool? AutoLearnSkill = null,
+    List<string>? QuickPrompts = null);
+
+public sealed record CloneTemplateRequest(string? TemplateKey, string? CustomKey = null, string? CustomName = null);
+
+public sealed record AgentPluginsRequest(List<string>? Plugins);
+
+public sealed record ArchitectChatRequest(IReadOnlyList<ArchitectMessage>? Messages, ExpertBlueprint? CurrentDraft = null);
 
 public sealed record ChatRequest(
     string? Message,
     string? ConversationId,
     IReadOnlyList<ChatAttachment>? Attachments = null,
     IReadOnlyList<string>? Tags = null,
-    string? SkillKey = null);
+    string? SkillKey = null,
+    string? RouteMode = null);
 
 /// <summary>前端挂载的附件：文本类文件带内容，二进制仅元信息。</summary>
 public sealed record ChatAttachment(string? Name, string? Mime, long Size, string? Text);
@@ -390,14 +610,18 @@ public static class McpEndpoints
         });
 
         // ── 管理界面写入：声明式清单 CRUD + 运行时停用 + 只读调试直调 ──────────
+        group.MapGet("/servers/{id}/agents", (string id, McpCatalog catalog, AgentCatalog agents, AgentMcpPolicyStore policyStore) =>
+            GetServerAgents(id, catalog, agents, policyStore));
+        group.MapPut("/servers/{id}/agents", (string id, McpServerAgentsRequest request, McpCatalog catalog, AgentCatalog agents, AgentMcpPolicyStore policyStore) =>
+            UpdateServerAgents(id, request, catalog, agents, policyStore));
         group.MapPost("/servers", (McpServerUpsertRequest request, McpCatalog catalog, McpReconciler reconciler, CancellationToken ct) =>
             CreateServerAsync(request, catalog, reconciler, ct));
         group.MapPut("/servers/{id}", (string id, McpServerUpsertRequest request, McpCatalog catalog, McpReconciler reconciler, CancellationToken ct) =>
             UpdateServerAsync(id, request, catalog, reconciler, ct));
         group.MapDelete("/servers/{id}", (string id, McpCatalog catalog) => DeleteServer(id, catalog));
         group.MapPost("/servers/{id}/disconnect", (string id, McpCatalog catalog) => DisconnectServer(id, catalog));
-        group.MapPost("/tools/call", (McpToolCallRequest request, McpCatalog catalog, McpToolProvider provider, CancellationToken ct) =>
-            CallToolAsync(request, catalog, provider, ct));
+        group.MapPost("/tools/call", (McpToolCallRequest request, McpToolProvider provider, CancellationToken ct) =>
+            CallToolAsync(request, provider, ct));
 
         // ── 调试辅助：后端生成可直接粘贴的 cURL（密钥不回显前端；HMAC 即签即用，5 分钟有效）──
         group.MapGet("/servers/{id}/debug-curl", (string id, string? tool, McpCatalog catalog) =>
@@ -648,10 +872,30 @@ public static class McpEndpoints
             return "自定义 Header 名必须是合法的 HTTP 头名（字母开头，仅字母/数字/连字符）";
         }
 
+        if (request.Concurrency is not null)
+        {
+            if (request.Concurrency.MaxConcurrency is < 1 or > 64)
+            {
+                return "maxConcurrency 必须在 1 到 64 之间";
+            }
+            if (request.Concurrency.MinIntervalMs is < 0 or > 60_000)
+            {
+                return "minIntervalMs 必须在 0 到 60000 毫秒之间";
+            }
+            if (request.Concurrency.QueueTimeoutMs is < 1_000 or > 300_000)
+            {
+                return "queueTimeoutMs 必须在 1000 到 300000 毫秒之间";
+            }
+            if (request.Concurrency.MaxQueueDepth is < 1 or > 500)
+            {
+                return "maxQueueDepth 必须在 1 到 500 之间";
+            }
+        }
+
         return null;
     }
 
-    private static McpServiceConfig BuildConfig(string id, McpServerUpsertRequest request) => new()
+    private static McpServiceConfig BuildConfig(string id, McpServerUpsertRequest request, McpServiceConfig? existing = null) => new()
     {
         Id = id,
         Name = request.Name!.Trim(),
@@ -664,6 +908,16 @@ public static class McpEndpoints
         AuthKeyId = request.AuthKeyId,
         AuthSecret = request.AuthSecret,
         ShopCredential = request.ShopCredential,
+        ToolLoading = existing?.ToolLoading,
+        Concurrency = request.Concurrency is not null
+            ? new McpConcurrencyConfig
+            {
+                MaxConcurrency = request.Concurrency.MaxConcurrency ?? McpConcurrencyConfig.DefaultMaxConcurrency,
+                MinIntervalMs = request.Concurrency.MinIntervalMs ?? 0,
+                QueueTimeoutMs = request.Concurrency.QueueTimeoutMs ?? McpConcurrencyConfig.DefaultQueueTimeoutMs,
+                MaxQueueDepth = request.Concurrency.MaxQueueDepth ?? McpConcurrencyConfig.DefaultMaxQueueDepth
+            }.Normalize()
+            : existing?.Concurrency,
         Headers = request.Headers
     };
 
@@ -719,7 +973,7 @@ public static class McpEndpoints
         var invalid = ValidateUpsert(normalized, catalog.GetConfig(key));
         if (invalid is not null) return Fail(ErrorCodes.ValidationError, invalid, 400);
 
-        var writeError = TryUpsert(catalog, BuildConfig(key, normalized));
+        var writeError = TryUpsert(catalog, BuildConfig(key, normalized, catalog.GetConfig(key)));
         if (writeError is not null) return writeError;
 
         var connected = await reconciler.HandshakeAsync(key, ct).ConfigureAwait(false);
@@ -786,12 +1040,97 @@ public static class McpEndpoints
         }, string.Empty));
     }
 
+    private static IResult GetServerAgents(
+        string id, McpCatalog catalog, AgentCatalog agents, AgentMcpPolicyStore policyStore)
+    {
+        var serverId = McpCatalog.NormalizeId(id);
+        if (catalog.GetConfig(serverId) is null)
+        {
+            return Fail(ErrorCodes.ValidationError, $"清单中未声明服务: {serverId}", StatusCodes.Status404NotFound);
+        }
+
+        var items = agents.GetAll()
+            .Select(agent =>
+            {
+                var slice = policyStore.GetSlice(agent.Key, serverId);
+                var inheritsAny = agent.AllowedTools.Any(raw =>
+                {
+                    var p = (raw ?? string.Empty).Trim();
+                    return p == "*"
+                        || string.Equals(p, $"{serverId}.*", StringComparison.Ordinal)
+                        || p.StartsWith($"{serverId}.", StringComparison.Ordinal);
+                });
+                var mode = slice switch
+                {
+                    null => inheritsAny ? "inherited" : "none",
+                    { Count: 0 } => "disabled",
+                    _ => "explicit"
+                };
+
+                return new
+                {
+                    agentKey = agent.Key,
+                    displayName = agent.DisplayName,
+                    enabled = agent.Enabled,
+                    mode,
+                    slice
+                };
+            })
+            .ToList();
+
+        return Results.Ok(ApiEnvelope<object>.Ok(new
+        {
+            serverId,
+            agents = items
+        }, string.Empty));
+    }
+
+    private static IResult UpdateServerAgents(
+        string id, McpServerAgentsRequest request, McpCatalog catalog, AgentCatalog agents, AgentMcpPolicyStore policyStore)
+    {
+        var serverId = McpCatalog.NormalizeId(id);
+        if (catalog.GetConfig(serverId) is null)
+        {
+            return Fail(ErrorCodes.ValidationError, $"清单中未声明服务: {serverId}", StatusCodes.Status404NotFound);
+        }
+
+        if (request.Slices is null)
+        {
+            return Fail(ErrorCodes.ValidationError, "slices 不能为空", StatusCodes.Status400BadRequest);
+        }
+
+        var knownAgents = agents.GetAll()
+            .Select(a => a.Key)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var pair in request.Slices)
+        {
+            var agentKey = (pair.Key ?? string.Empty).Trim().ToLowerInvariant();
+            if (!knownAgents.Contains(agentKey))
+            {
+                return Fail(ErrorCodes.ValidationError, $"未知 Agent: {pair.Key}", StatusCodes.Status400BadRequest);
+            }
+
+            if (pair.Value is null)
+            {
+                policyStore.ClearSlice(agentKey, serverId);
+            }
+            else
+            {
+                policyStore.SetSlice(agentKey, serverId, pair.Value);
+            }
+        }
+
+        return GetServerAgents(serverId, catalog, agents, policyStore);
+    }
+
     /// <summary>
     /// 调试直调：只允许 read 工具。write / irreversible 必须由 Agent 运行时走
-    /// 幂等账本 + HITL 审批，不能从管理界面绕过治理链路。
+    /// 幂等账本 + HITL 审批，不能从管理界面绕过治理链路；
+    /// 同时经 McpToolProvider 复用共享池化会话与并发/冷却门控。
     /// </summary>
     private static async Task<IResult> CallToolAsync(
-        McpToolCallRequest request, McpCatalog catalog, McpToolProvider provider, CancellationToken ct)
+        McpToolCallRequest request, McpToolProvider provider, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.ServerId) || string.IsNullOrWhiteSpace(request.Name))
         {
@@ -815,15 +1154,34 @@ public static class McpEndpoints
                 StatusCodes.Status403Forbidden);
         }
 
-        var argumentsJson = request.Arguments.HasValue ? request.Arguments.Value.GetRawText() : "{}";
+        JsonElement arguments;
+        if (request.Arguments.HasValue)
+        {
+            arguments = request.Arguments.Value.Clone();
+        }
+        else
+        {
+            using var emptyDoc = JsonDocument.Parse("{}");
+            arguments = emptyDoc.RootElement.Clone();
+        }
+
         var stopwatch = Stopwatch.StartNew();
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(15));
-            var raw = await catalog.CreateClient(request.ServerId!)
-                .CallToolAsync(request.Name!, argumentsJson, timeout.Token).ConfigureAwait(false);
+            var context = new ToolContext("admin-debug", $"debug-{Guid.NewGuid():N}", "mcp-debug", DryRun: false);
+            var envelope = await provider.InvokeAsync(tool, arguments, context, timeout.Token).ConfigureAwait(false);
             stopwatch.Stop();
+
+            if (!envelope.Success)
+            {
+                var errCode = envelope.Error?.Code ?? ErrorCodes.NetworkError;
+                var status = errCode == ErrorCodes.ValidationError
+                    ? StatusCodes.Status400BadRequest
+                    : StatusCodes.Status502BadGateway;
+                return Fail(errCode, envelope.Error?.Message ?? "工具调用失败", status);
+            }
 
             return Results.Ok(ApiEnvelope<object>.Ok(new
             {
@@ -831,7 +1189,7 @@ public static class McpEndpoints
                 name = request.Name,
                 risk,
                 elapsedMs = stopwatch.ElapsedMilliseconds,
-                result = ParseCallResult(raw)
+                result = envelope.Data ?? JsonSerializer.SerializeToElement(new { ok = true })
             }, string.Empty));
         }
         catch (McpProtocolException ex)
@@ -862,6 +1220,14 @@ public static class McpEndpoints
     }
 }
 
+public sealed record McpConcurrencyRequest(
+    int? MaxConcurrency,
+    int? MinIntervalMs,
+    int? QueueTimeoutMs,
+    int? MaxQueueDepth);
+
+public sealed record McpServerAgentsRequest(Dictionary<string, List<string>?>? Slices);
+
 /// <summary>MCP 服务新增 / 编辑入参；凭证留空表示沿用清单原值，明文不回显。
 /// AuthType 四档：none（默认，免鉴权）/ bearer（标准 API Key）/ header（自定义头，配 AuthHeaderName）/ hmac（高危签名）。
 /// Builtin 由清单标记（内置可改不可删），界面新增的服务默认为外部。</summary>
@@ -877,7 +1243,8 @@ public sealed record McpServerUpsertRequest(
     string? AuthSecret,
     string? ShopCredential,
     bool? Builtin,
-    Dictionary<string, string>? Headers = null);
+    Dictionary<string, string>? Headers = null,
+    McpConcurrencyRequest? Concurrency = null);
 
 /// <summary>调试直调入参；Arguments 为 JSON 对象，缺省 {}。</summary>
 public sealed record McpToolCallRequest(string? ServerId, string? Name, JsonElement? Arguments);

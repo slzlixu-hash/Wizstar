@@ -80,5 +80,13 @@ namespace Wizstar.Data.Entities.Business
            [SugarColumn(ColumnName="created_at")]           
            public DateTime CreatedAt {get;set;}
 
+           /// <summary>
+           /// Desc:用户头像（Data URL）
+           /// Default:
+           /// Nullable:True
+           /// </summary>
+           [SugarColumn(ColumnName="avatar", ColumnDataType="mediumtext", IsNullable=true)]
+           public string Avatar {get;set;}
+
     }
 }

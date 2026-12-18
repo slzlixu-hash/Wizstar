@@ -3,18 +3,68 @@
     "mcp-douyin-compass": {
       "name": "抖店罗盘选品（本地）",
       "transport": "http",
-      "authType": "none",
-      "builtin": true,
       "autoStart": true,
-      "url": "http://127.0.0.1:5206"
+      "authType": "none",
+      "url": "http://127.0.0.1:5206",
+      "builtin": true,
+      "concurrency": {
+        "maxConcurrency": 1,
+        "minIntervalMs": 300,
+        "queueTimeoutMs": 30000,
+        "maxQueueDepth": 24
+      }
     },
     "mcp-1688": {
       "name": "1688 采购（本地）",
       "transport": "http",
-      "authType": "none",
-      "builtin": true,
       "autoStart": true,
-      "url": "http://127.0.0.1:5207/"
+      "authType": "none",
+      "url": "http://127.0.0.1:5207/",
+      "builtin": true,
+      "concurrency": {
+        "maxConcurrency": 1,
+        "minIntervalMs": 350,
+        "queueTimeoutMs": 30000,
+        "maxQueueDepth": 24
+      },
+      "toolLoading": {
+        "mode": "on_demand",
+        "includeGeneric": true,
+        "eagerTiers": [
+          "semantic"
+        ],
+        "deferPrefixes": [
+          "1688.",
+          "meta."
+        ]
+      }
+    },
+    "mcp-weixin-shop": {
+      "name": "微信小店（本地）",
+      "transport": "http",
+      "autoStart": true,
+      "authType": "hmac",
+      "authKeyId": "shop-1",
+      "authSecret": "change-me-mcp-weixin-shop",
+      "url": "http://127.0.0.1:5204",
+      "builtin": true,
+      "concurrency": {
+        "maxConcurrency": 4,
+        "minIntervalMs": 0,
+        "queueTimeoutMs": 30000,
+        "maxQueueDepth": 48
+      },
+      "toolLoading": {
+        "mode": "on_demand",
+        "includeGeneric": true,
+        "eagerTiers": [
+          "meta",
+          "semantic"
+        ],
+        "deferPrefixes": [
+          "shop."
+        ]
+      }
     }
   }
 }

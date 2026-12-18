@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data: https: http:; media-src 'self' blob: data: https: http:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; connect-src 'none'">
+  <title>MAF Commerce OS</title>
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./app.css">
+</head>
+<body>
+  <div class="dragbar" aria-hidden="true"></div>
+  <div class="window-controls" id="loginWindowControls">
+    <button type="button" id="winMin" aria-label="最小化">
+      <svg viewBox="0 0 12 12"><path d="M2.5 6h7"/></svg>
+    </button>
+    <button type="button" id="winClose" class="close" aria-label="关闭">
+      <svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg>
+    </button>
+  </div>
+
+  <main class="scene" id="loginScene">
+    <section class="login-card" id="loginCard" aria-labelledby="loginTitle">
+      <aside class="brand-panel">
+        <div class="brand-row">
+          <span class="brand-mark" aria-hidden="true">M</span>
+          <span class="brand-name">MAF Commerce OS</span>
+        </div>
+        <h1 class="brand-title">多平台多店铺<br>智能运营桌面工作台</h1>
+        <p class="brand-desc">基于 MAF 框架构建，集中管理跨平台订单、实时毛利监控与 AI 运营副驾。</p>
+      </aside>
+
+      <section class="form-panel">
+        <header class="form-head">
+          <h2 id="loginTitle">登录工作台</h2>
+          <p>请输入操作员账号和密码</p>
+        </header>
+
+        <form id="loginForm" autocomplete="on" novalidate>
+          <div class="login-field">
+            <label for="account">账号</label>
+            <input id="account" name="account" type="text" value="admin" autocomplete="username" spellcheck="false" autofocus>
+          </div>
+
+          <div class="login-field">
+            <label for="password">密码</label>
+            <div class="password-wrap">
+              <input id="password" name="password" type="password" value="admin123" autocomplete="current-password">
+              <button type="button" class="eye" id="toggleEye" aria-label="显示密码" aria-pressed="false">
+                <svg class="eye-open" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/>
+                  <circle cx="12" cy="12" r="2.6"/>
+                </svg>
+                <svg class="eye-off" viewBox="0 0 24 24" aria-hidden="true" hidden>
+                  <path d="M4 4l16 16M9.9 5.2A10.6 10.6 0 0 1 12 5c6 0 9.5 7 9.5 7a17 17 0 0 1-3 3.6M6.2 7.2A17.6 17.6 0 0 0 2.5 12s3.5 7 9.5 7c1.4 0 2.7-.4 3.8-1"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="form-options">
+            <label class="remember">
+              <input type="checkbox" id="remember" checked>
+              <span class="checkbox" aria-hidden="true">
+                <svg viewBox="0 0 12 12"><path d="M2.4 6.2l2.2 2.2 4.9-5"/></svg>
+              </span>
+              <span>记住账号密码</span>
+            </label>
+            <span class="version" id="versionLabel">v2.6.0-electron</span>
+          </div>
+
+          <button type="submit" class="submit" id="submitBtn">
+            <span class="submit-label">登录</span>
+            <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6.5l5.5 5.5-5.5 5.5"/></svg>
+          </button>
+          <p class="form-error" id="formError" role="alert" aria-live="polite"></p>
+        </form>
+      </section>
+    </section>
+  </main>
+
+  <div id="appRoot" hidden></div>
+  <div id="drawerRoot"></div>
+  <div id="modalRoot"></div>
+  <div id="toastRoot" class="toast-root" aria-live="polite"></div>
+
+  <script src="./expert-ui.js"></script>
+  <script src="./agents-ui.js"></script>
+  <script src="./commander-ui.js"></script>
+  <script src="./sourcing-ui.js"></script>
+  <script src="./stores-ui.js"></script>
+  <script src="./studio-ui.js"></script>
+  <script src="./listing-ui.js"></script>
+  <script src="./main-ui.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

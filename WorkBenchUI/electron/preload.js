@@ -30,8 +30,10 @@ contextBridge.exposeInMainWorld('workbench', {
   switchUser: () => ipcRenderer.invoke('auth:switch'),
   // 退出系统：关闭应用
   quit: () => ipcRenderer.send('app:quit'),
-  // 打开指挥官管理界面（独立窗口）
-  openCommander: () => ipcRenderer.send('win:open-commander'),
+  // 兼容旧调用：Agent 操作界面统一在主窗口内嵌页打开，不再创建独立窗口
+  openCommander: () => ipcRenderer.send('main:navigate', '#/agent-ops?agent=commander'),
+  openAgentOps: (agentKey) =>
+    ipcRenderer.send('main:navigate', '#/agent-ops?agent=' + encodeURIComponent(String(agentKey || 'commander'))),
   // 指挥官窗口请求主窗口跳转（hash 路由）
   navigateMain: (hash) => ipcRenderer.send('main:navigate', hash),
   onMainNavigate: (callback) => {

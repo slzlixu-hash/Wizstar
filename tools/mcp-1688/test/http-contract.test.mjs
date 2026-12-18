@@ -16,6 +16,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 
 import { createMockAdapter } from '../src/adapters/mock.js';
+import { createRealAdapter } from '../src/adapters/real.js';
 import { createAuth, signRequest } from '../src/http/auth.js';
 import { createHttpServer } from '../src/http/server.js';
 import { openLedger } from '../src/ledger/db.js';
@@ -354,4 +355,261 @@ test('8) 只读工具返回统一信封；不可逆工具未确认时按业务�
   assert.equal(orderEnv.success, false);
   assert.equal(orderEnv.error.code, 43010);
   assert.equal(orderEnv.error.retryable, false);
+});
+
+test('9) mock 模式 get_offer 与 compare_suppliers 返回完整 F9 字段且保持向后兼容', async () => {
+  adapters.reset();
+  const offerRes = await callTool('get_offer', { offerId: '674199987929' });
+  const offerEnv = envelopeOf(offerRes).env;
+  assert.equal(offerEnv.success, true, JSON.stringify(offerEnv.error));
+  const o = offerEnv.data;
+  assert.equal(o.offerId, '674199987929');
+  assert.ok(Array.isArray(o.mainImages) && o.mainImages.length >= 1);
+  assert.ok(Array.isArray(o.detailImages) && o.detailImages.length >= 1);
+  assert.ok(typeof o.description === 'string' && o.description.length > 0);
+  assert.ok(typeof o.videoUrl === 'string' && o.videoUrl.startsWith('https://'));
+  assert.equal(o.moq, 2);
+  assert.equal(o.shippingFeeCents, 250);
+  assert.equal(o.freight.shippingFeeCents, 250);
+  assert.deepEqual(o.location, { province: '浙江', city: '金华' });
+  assert.equal(o.supplier.name, '义乌市康足日用品厂');
+  assert.equal(o.supplier.verified.factory, true);
+  assert.ok(Array.isArray(o.supplier.tags) && o.supplier.tags.length > 0);
+  assert.equal(o.sku.skuCount, 6);
+  assert.equal(o.skus.length, 6);
+  assert.equal(typeof o.skus[0].skuId, 'string');
+  assert.equal(typeof o.skus[0].specText, 'string');
+  assert.equal(typeof o.skus[0].price, 'number');
+  assert.equal(typeof o.skus[0].stock, 'number');
+
+  const cmpRes = await callTool('compare_suppliers', { offerIds: ['674199987929', '674199987930'] });
+  const cmpEnv = envelopeOf(cmpRes).env;
+  assert.equal(cmpEnv.success, true);
+  assert.equal(cmpEnv.data.cheapestOfferId, '674199987929');
+  assert.equal(cmpEnv.data.bestSellingOfferId, '674199987929');
+});
+
+test('10) 隔离 real 模式契约测试：get_offer 完整结构 + filter_suppliers 智能放行缺失平台分并正常过滤真实指标', async (t) => {
+  const realFixtures = {
+    // 满足 default_price（48h发货 + 24h揽收率98% + 一件代发 + 抖音密文；无退款率/体验分）
+    '700001': {
+      offerId: '700001',
+      url: 'https://detail.1688.com/offer/700001.html',
+      title: '宠物秋冬加绒卫衣',
+      price: { text: '￥12.50', min: 12.5, max: 15.0 },
+      mainImages: ['https://cbu01.alicdn.com/700001-1.jpg'],
+      detailImages: ['https://cbu01.alicdn.com/700001-d1.jpg'],
+      description: '加绒保暖宠物卫衣',
+      videoUrl: 'https://cloud.video.taobao.com/700001.mp4',
+      moq: 1,
+      freight: { freeShipping: true, shippingFeeCents: 0, onePieceFreePostage: true, text: '包邮' },
+      shippingFeeCents: 0,
+      location: { province: '浙江', city: '金华' },
+      supplier: {
+        name: '义乌萌宠服饰厂',
+        shopUrl: 'https://shop700001.1688.com',
+        years: 6,
+        verified: { factory: true, business: true, superFactory: false },
+        tags: ['密文代发', '承诺48小时发货', '抖音', '7天无理由退换货'],
+      },
+      verified: { factory: true, business: true, superFactory: false },
+      tags: ['密文代发', '承诺48小时发货', '抖音', '7天无理由退换货'],
+      serviceTags: ['密文代发', '抖音'],
+      shipHours: 48,
+      collectionRate24h: 0.98,
+      collectionRate48h: 1,
+      onePieceFreePostage: true,
+      sku: { price: '￥15.00', multiPrice: '￥12.50', props: [], skuCount: 2, skus: ['红>S', '红>M'] },
+      skus: [
+        { skuId: '7001', specText: '红>S', price: 12.5, stock: 500, imageUrl: 'https://cbu01.alicdn.com/700001-1.jpg' },
+        { skuId: '7002', specText: '红>M', price: 15.0, stock: 400, imageUrl: 'https://cbu01.alicdn.com/700001-1.jpg' },
+      ],
+    },
+    // 24h 揽收率 81% < 95%，应被真实指标淘汰（collection_rate_low）
+    '700002': {
+      offerId: '700002',
+      url: 'https://detail.1688.com/offer/700002.html',
+      title: '宠物薄款T恤',
+      price: { text: '￥8.80', min: 8.8, max: 8.8 },
+      mainImages: ['https://cbu01.alicdn.com/700002-1.jpg'],
+      detailImages: [],
+      description: '透气棉T恤',
+      videoUrl: null,
+      moq: 2,
+      freight: { freeShipping: false, shippingFeeCents: 250, onePieceFreePostage: true, text: '¥2.50' },
+      shippingFeeCents: 250,
+      location: { province: '浙江', city: '温州' },
+      supplier: {
+        name: '温州宠物衣工厂',
+        shopUrl: null,
+        years: 3,
+        verified: { factory: true, business: false, superFactory: false },
+        tags: ['密文代发', '承诺48小时发货', '抖音'],
+      },
+      verified: { factory: true, business: false, superFactory: false },
+      tags: ['密文代发', '承诺48小时发货', '抖音'],
+      serviceTags: ['密文代发', '抖音'],
+      shipHours: 48,
+      collectionRate24h: 0.81,
+      collectionRate48h: 1,
+      onePieceFreePostage: true,
+      sku: { price: '￥8.80', multiPrice: '￥8.80', props: [], skuCount: 1, skus: ['默认'] },
+      skus: [{ skuId: '7003', specText: '默认', price: 8.8, stock: 200, imageUrl: 'https://cbu01.alicdn.com/700002-1.jpg' }],
+    },
+  };
+
+  const realAdapters = createRealAdapter({
+    getOfferFn: async ({ offerId }) => {
+      const f = realFixtures[String(offerId)];
+      if (!f) throw new Error(`404 offer ${offerId}`);
+      return f;
+    },
+    searchProductsFn: async ({ query }) => ({
+      query,
+      sort: 'relevance',
+      url: 'https://s.1688.com',
+      total: 2,
+      offers: Object.values(realFixtures),
+    }),
+  });
+  const realLedger = openLedger({ path: ':memory:' });
+  const realCreds = createCredentialRegistry({ ttlSec: 300 });
+  const realAuth = createAuth({ keys: { [KEY_ID]: SECRET }, toleranceSec: 300, nonceTtlSec: 600, loopbackBypass: false });
+  const realServer = createHttpServer({ adapters: realAdapters, ledger: realLedger, credentials: realCreds, auth: realAuth });
+  const addr = await realServer.listen({ port: 0, host: '127.0.0.1' });
+  const realBaseUrl = `http://127.0.0.1:${addr.port}`;
+
+  t.after(async () => {
+    await realServer.close();
+    realLedger.close();
+  });
+
+  async function realCall(name, args) {
+    const body = JSON.stringify({ jsonrpc: '2.0', id: (rpcId += 1), method: 'tools/call', params: { name, arguments: args } });
+    const authorization = signRequest({ secret: SECRET, keyId: KEY_ID, method: 'POST', path: '/mcp', rawBody: body });
+    const res = await fetch(`${realBaseUrl}/mcp`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'mcp-protocol-version': '2025-06-18',
+        authorization,
+      },
+      body,
+    });
+    const json = await res.json();
+    return envelopeOf({ json }).env;
+  }
+
+  // 1) 空缓存 + 空范围 -> 40001（不触发 43010 空 query）
+  const emptyScope = await realCall('filter_suppliers', { preset: 'default_price' });
+  assert.equal(emptyScope.success, false);
+  assert.equal(emptyScope.error.code, 40001);
+
+  // 2) get_offer 透传完整 F9 字段
+  const got = await realCall('get_offer', { offerId: '700001' });
+  assert.equal(got.success, true, JSON.stringify(got.error));
+  assert.deepEqual(got.data.price, { text: '￥12.50', min: 12.5, max: 15 });
+  assert.equal(got.data.skus.length, 2);
+  assert.equal(got.data.shippingFeeCents, 0);
+
+  // 3) real 模式 filter_suppliers 默认 allowUnknownMetrics=true：
+  // 700001 命中并报告未知平台分 unknownMetrics；700002 因 24h 揽收率 81% < 95% 被淘汰
+  const filtered = await realCall('filter_suppliers', {
+    preset: 'default_price',
+    offerIds: ['700001', '700002'],
+  });
+  assert.equal(filtered.success, true, JSON.stringify(filtered.error));
+  assert.equal(filtered.data.source, 'real');
+  assert.equal(filtered.data.allowUnknownMetrics, true);
+  assert.deepEqual(filtered.data.stats, { candidates: 2, matched: 1, rejected: 1 });
+  assert.equal(filtered.data.matched[0].offerId, '700001');
+  assert.ok(filtered.data.matched[0].unknownMetrics.includes('totalRefundRate'));
+  assert.ok(filtered.data.matched[0].unknownMetrics.includes('experienceScore'));
+  assert.equal(filtered.data.rejected[0].offerId, '700002');
+  assert.equal(filtered.data.rejected[0].reasons[0].code, 'collection_rate_low');
+
+  // 4) 显式 allowUnknownMetrics: false 时严格淘汰缺少退款率/体验分的候选
+  const strict = await realCall('filter_suppliers', {
+    preset: 'default_price',
+    offerIds: ['700001'],
+    allowUnknownMetrics: false,
+  });
+  assert.equal(strict.success, true);
+  assert.equal(strict.data.allowUnknownMetrics, false);
+  assert.deepEqual(strict.data.stats, { candidates: 1, matched: 0, rejected: 1 });
+  assert.equal(strict.data.rejected[0].reasons[0].code, 'metric_unavailable');
+
+  // 5) keywords 路径正常工作并刷新会话缓存，后续空范围可直接命中缓存
+  const byKw = await realCall('filter_suppliers', {
+    preset: 'default_price',
+    keywords: '宠物衣服',
+    limit: 5,
+  });
+  assert.equal(byKw.success, true);
+  assert.equal(byKw.data.stats.candidates, 2);
+  assert.equal(byKw.data.matched.length, 1);
+
+  const fromCache = await realCall('filter_suppliers', { preset: 'default_price' });
+  assert.equal(fromCache.success, true);
+  assert.equal(fromCache.data.stats.candidates, 2);
+});
+
+test('11) /healthz 与 meta.health 包含 transport/effectiveTransport/extension；/reload-extension 校验 502/405/403', async () => {
+  await initialize();
+
+  const hRes = await fetch(`${baseUrl}/healthz`);
+  assert.equal(hRes.status, 200);
+  const hBody = await hRes.json();
+  assert.equal(hBody.mode, 'mock');
+  assert.equal(hBody.transport, 'mock');
+  assert.equal(hBody.effectiveTransport, 'mock');
+  assert.equal(hBody.extension.connected, false);
+  assert.equal(hBody.extension.clientCount, 0);
+
+  const metaRes = await callTool('meta.health', {});
+  const metaEnv = envelopeOf(metaRes).env;
+  assert.equal(metaEnv.success, true);
+  assert.equal(metaEnv.data.transport, 'mock');
+  assert.equal(metaEnv.data.effectiveTransport, 'mock');
+  assert.equal(metaEnv.data.extension.connected, false);
+
+  // 1) 未连扩展 -> 502
+  const r502 = await fetch(`${baseUrl}/reload-extension`, { method: 'POST' });
+  assert.equal(r502.status, 502);
+  const j502 = await r502.json();
+  assert.equal(j502.ok, false);
+
+  // 2) 非 POST -> 405
+  const r405 = await fetch(`${baseUrl}/reload-extension`, { method: 'GET' });
+  assert.equal(r405.status, 405);
+
+  // 3) 非 loopback remoteAddress -> 403
+  let fakeStatus = null;
+  let fakeBody = '';
+  const fakeReq = {
+    method: 'POST',
+    url: '/reload-extension',
+    headers: {},
+    socket: { remoteAddress: '203.0.113.55' },
+  };
+  const fakeRes = {
+    headersSent: false,
+    setHeader() {},
+    writeHead(status) {
+      fakeStatus = status;
+    },
+    end(chunk) {
+      fakeBody += String(chunk || '');
+    },
+  };
+  await new Promise((resolve) => {
+    fakeRes.end = (chunk) => {
+      fakeBody += String(chunk || '');
+      resolve();
+    };
+    instance.server.emit('request', fakeReq, fakeRes);
+  });
+  assert.equal(fakeStatus, 403);
+  assert.equal(JSON.parse(fakeBody).ok, false);
 });

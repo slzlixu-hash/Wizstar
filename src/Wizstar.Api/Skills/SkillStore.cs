@@ -99,6 +99,40 @@ public sealed class SkillStore(
         return Serialize(skill);
     }
 
+    public SkillDefinition InstallToAgent(string code, string agentKey)
+    {
+        var key = (agentKey ?? string.Empty).Trim().ToLowerInvariant();
+        if (key.Length == 0 || agents.Find(key) is null)
+        {
+            throw ApiException.Validation($"专家不存在: {agentKey}");
+        }
+
+        var skill = catalog.Get(code) ?? throw ApiException.Validation($"Skill 不存在: {code}");
+        var draft = Clone(skill);
+        if (!draft.Agents.Contains(key, StringComparer.OrdinalIgnoreCase))
+        {
+            draft.Agents.Add(key);
+        }
+        return Update(code, draft);
+    }
+
+    public SkillDefinition UninstallFromAgent(string code, string agentKey)
+    {
+        var key = (agentKey ?? string.Empty).Trim().ToLowerInvariant();
+        var skill = catalog.Get(code) ?? throw ApiException.Validation($"Skill 不存在: {code}");
+        var draft = Clone(skill);
+        draft.Agents.RemoveAll(a => string.Equals(a, key, StringComparison.OrdinalIgnoreCase));
+        if (string.Equals(draft.Agent, key, StringComparison.OrdinalIgnoreCase))
+        {
+            draft.Agent = draft.Agents.FirstOrDefault() ?? "__catalog__";
+            if (draft.Agents.Count == 0)
+            {
+                draft.Agents.Add(draft.Agent);
+            }
+        }
+        return Update(code, draft);
+    }
+
     private SkillDefinition NormalizeAndValidate(SkillDefinition draft)
     {
         var skill = SkillRules.Normalize(draft);
@@ -110,9 +144,23 @@ public sealed class SkillStore(
         {
             throw ApiException.Validation("Skill 名称不能为空");
         }
-        if (string.IsNullOrWhiteSpace(skill.Agent) || agents.Find(skill.Agent) is null)
+        var targetAgents = skill.Agents.Count > 0
+            ? skill.Agents
+            : (string.IsNullOrWhiteSpace(skill.Agent) ? [] : [skill.Agent]);
+        if (targetAgents.Count == 0)
         {
-            throw ApiException.Validation($"执行 Agent 不存在: {skill.Agent}");
+            throw ApiException.Validation("执行 Agent 不能为空");
+        }
+        foreach (var target in targetAgents)
+        {
+            if (target is "*" or "__catalog__")
+            {
+                continue;
+            }
+            if (agents.Find(target) is null)
+            {
+                throw ApiException.Validation($"执行 Agent 不存在: {target}");
+            }
         }
         if (string.IsNullOrWhiteSpace(skill.Prompt))
         {
@@ -140,6 +188,8 @@ public sealed class SkillStore(
         Name = skill.Name,
         Description = skill.Description,
         Agent = skill.Agent,
+        Agents = skill.Agents.ToList(),
+        Category = skill.Category,
         Enabled = skill.Enabled,
         TriggerMode = skill.TriggerMode,
         AllowedTools = skill.AllowedTools.ToList(),

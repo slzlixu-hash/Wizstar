@@ -1,0 +1,20 @@
+# 运行期数据：幂等账本（SQLite）
+data/
+.smoke-data/
+
+# 文档抓取缓存（可随时重建）
+.doc-cache/
+
+# Python 脚本缓存（docgen / smoke）
+__pycache__/
+*.pyc
+
+# 本地配置
+.env
+.env.local
+
+# 依赖与编辑器（本服务零依赖，留个兜底）
+node_modules/
+.vs/
+.vscode/
+*.log

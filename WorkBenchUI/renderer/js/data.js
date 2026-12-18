@@ -34,14 +34,15 @@
     },
 
     /* 导航结构（界面骨架，非业务数据） */
+    /* 草稿口径的短文案：图标轨道下「图标在上、文字在下」，展开态显示同一文案 */
     nav: [
-      { id: 'dashboard', label: '工作台', icon: 'home' },
-      { id: 'products', label: '商品管理', icon: 'box' },
-      { id: 'orders', label: '订单履约', icon: 'clipboard' },
-      { id: 'shops', label: '店铺管理', icon: 'shop' },
-      { id: 'agents', label: 'Agent 团队', icon: 'robot' },
-      { id: 'mcp', label: 'MCP 插件', icon: 'plugin' },
-      { id: 'settings', label: '系统设置', icon: 'settings' },
+      { id: 'dashboard', label: '首页', icon: 'home' },
+      { id: 'products', label: '商品', icon: 'box' },
+      { id: 'orders', label: '订单', icon: 'clipboard' },
+      { id: 'shops', label: '店铺', icon: 'shop' },
+      { id: 'agents', label: 'Agent', icon: 'robot' },
+      { id: 'mcp', label: 'MCP', icon: 'plugin' },
+      { id: 'settings', label: '设置', icon: 'settings' },
     ],
 
     /* 业务数据：初始空，全部由接口填充 */

@@ -112,6 +112,36 @@ public static class PipelineEndpoints
             return Results.Ok(ApiEnvelope<object>.Ok(saved, context.TraceIdentifier));
         });
 
+        /* 后台 FIFO 队列状态、启停与重启未完成任务恢复确认 */
+        recipes.MapGet("/queue", (PipelineTaskQueue queue, HttpContext context) =>
+            Results.Ok(ApiEnvelope<object>.Ok(queue.GetSnapshot(), context.TraceIdentifier)));
+
+        recipes.MapPost("/queue/toggle", (PipelineQueueToggleRequest? request, PipelineTaskQueue queue, HttpContext context) =>
+        {
+            if (request is null)
+            {
+                return Results.BadRequest(ApiEnvelope<object>.Fail(
+                    ErrorCodes.ValidationError, "缺少队列开关参数", context.TraceIdentifier));
+            }
+            queue.SetPaused(request.Paused);
+            return Results.Ok(ApiEnvelope<object>.Ok(queue.GetSnapshot(), context.TraceIdentifier));
+        });
+
+        recipes.MapPost("/queue/recovery", (PipelineQueueRecoveryRequest? request, PipelineTaskQueue queue, HttpContext context) =>
+        {
+            if (request is null || string.IsNullOrWhiteSpace(request.Action))
+            {
+                return Results.BadRequest(ApiEnvelope<object>.Fail(
+                    ErrorCodes.ValidationError, "缺少恢复动作参数", context.TraceIdentifier));
+            }
+            var enqueuedCount = queue.ApplyRecovery(request.Action, request.ProjectNos);
+            return Results.Ok(ApiEnvelope<object>.Ok(new
+            {
+                enqueuedCount,
+                snapshot = queue.GetSnapshot(),
+            }, context.TraceIdentifier));
+        });
+
         var project = app.MapGroup("/api/business/products/{projectNo}/pipeline").WithTags("Pipelines");
 
         project.MapGet("/", (string projectNo, PipelineOrchestrator orchestrator, HttpContext context) =>
@@ -146,9 +176,10 @@ public static class PipelineEndpoints
 
         project.MapPost("/cancel", async (
             string projectNo, PipelineNoteRequest? request,
-            PipelineOrchestrator orchestrator, IAuditTrail audit, HttpContext context,
+            PipelineOrchestrator orchestrator, PipelineTaskQueue queue, IAuditTrail audit, HttpContext context,
             CancellationToken ct) =>
         {
+            queue.Remove(projectNo);
             var state = orchestrator.Cancel(projectNo, request?.Note);
             await AuditPipelineAsync(audit, "pipeline_cancel", projectNo, state,
                 new { projectNo, Note = request?.Note }, ct).ConfigureAwait(false);
@@ -170,12 +201,36 @@ public static class PipelineEndpoints
         // 暂停：保留现场并取消当前运行；不删除任何数据。
         project.MapPost("/pause", async (
             string projectNo, PipelineNoteRequest? request,
-            PipelineOrchestrator orchestrator, IAuditTrail audit, HttpContext context, CancellationToken ct) =>
+            PipelineOrchestrator orchestrator, PipelineTaskQueue queue, IAuditTrail audit, HttpContext context, CancellationToken ct) =>
         {
+            queue.Remove(projectNo);
             var state = orchestrator.Pause(projectNo, request?.Note);
             await AuditPipelineAsync(audit, "pipeline_pause", projectNo, state,
                 new { projectNo, Note = request?.Note }, ct).ConfigureAwait(false);
             return Results.Ok(ApiEnvelope<object>.Ok(state, context.TraceIdentifier));
+        });
+
+        // 加入后台 FIFO 执行队列
+        project.MapPost("/enqueue", (
+            string projectNo,
+            PipelineOrchestrator orchestrator,
+            PipelineTaskQueue queue,
+            HttpContext context) =>
+        {
+            var state = orchestrator.GetState(projectNo);
+            var st = (state.StageStatus ?? PipelineStageStatus.Pending).Trim().ToLowerInvariant();
+            if (state.Completed || st is PipelineStageStatus.Completed or PipelineStageStatus.Cancelled)
+            {
+                return Results.BadRequest(ApiEnvelope<object>.Fail(
+                    ErrorCodes.ValidationError, "已完成或已终止的任务不能再次入队", context.TraceIdentifier));
+            }
+            if (st is PipelineStageStatus.Paused)
+            {
+                return Results.BadRequest(ApiEnvelope<object>.Fail(
+                    ErrorCodes.ValidationError, "已暂停的任务请点击「恢复」继续执行", context.TraceIdentifier));
+            }
+            queue.Enqueue(projectNo);
+            return Results.Ok(ApiEnvelope<object>.Ok(queue.GetSnapshot(), context.TraceIdentifier));
         });
 
         // 恢复：回到 pending 后继续推进当前工序。
@@ -226,9 +281,10 @@ public static class PipelineEndpoints
         // 彻底删除：仅允许已归档任务；清理项目自有明细，订单等真实业务记录存在时拒绝。
         project.MapDelete("/", async (
             string projectNo, ISqlSugarClient db,
-            PipelineOrchestrator orchestrator, IAuditTrail audit,
+            PipelineOrchestrator orchestrator, PipelineTaskQueue queue, IAuditTrail audit,
             HttpContext context, CancellationToken ct) =>
         {
+            queue.Remove(projectNo);
             var project = db.Queryable<SkuProject>().First(p => p.ProjectNo == projectNo);
             if (project is null)
             {
@@ -305,3 +361,9 @@ public sealed record PipelineNoteRequest(string? Note);
 
 /// <summary>导入 YAML 入参。</summary>
 public sealed record PipelineImportRequest(string? Yaml);
+
+/// <summary>队列暂停/恢复开关入参。</summary>
+public sealed record PipelineQueueToggleRequest(bool Paused);
+
+/// <summary>重启后未完成任务恢复确认入参。</summary>
+public sealed record PipelineQueueRecoveryRequest(string? Action, IReadOnlyList<string>? ProjectNos);

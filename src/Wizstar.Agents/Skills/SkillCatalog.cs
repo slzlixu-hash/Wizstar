@@ -148,7 +148,7 @@ public sealed class SkillCatalog
                 issues.Add(new SkillIssue("error", $"{Path.GetFileName(file)} 缺少 name"));
                 continue;
             }
-            if (string.IsNullOrWhiteSpace(normalized.Agent))
+            if (string.IsNullOrWhiteSpace(normalized.Agent) && normalized.Agents.Count == 0)
             {
                 issues.Add(new SkillIssue("error", $"{Path.GetFileName(file)} 缺少 agent"));
                 continue;

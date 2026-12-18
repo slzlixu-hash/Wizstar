@@ -29,7 +29,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="batch_id")]           
+           [SugarColumn(ColumnName="batch_id", Length=64)]           
            public string BatchId {get;set;}
 
            /// <summary>
@@ -37,7 +37,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="batch_name")]           
+           [SugarColumn(ColumnName="batch_name", Length=128)]           
            public string BatchName {get;set;}
 
            /// <summary>
@@ -45,7 +45,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="selection_source")]           
+           [SugarColumn(ColumnName="selection_source", Length=32)]           
            public string SelectionSource {get;set;}
 
            /// <summary>
@@ -53,7 +53,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="target_category")]           
+           [SugarColumn(ColumnName="target_category", Length=64, IsNullable=true)]           
            public string TargetCategory {get;set;}
 
            /// <summary>
@@ -77,7 +77,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:running
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="status")]           
+           [SugarColumn(ColumnName="status", Length=32)]           
            public string Status {get;set;}
 
            /// <summary>
@@ -85,7 +85,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="created_by")]           
+           [SugarColumn(ColumnName="created_by", Length=64, IsNullable=true)]           
            public string CreatedBy {get;set;}
 
            /// <summary>

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using SqlSugar;
 using Wizstar.Contracts;
 using Wizstar.Data.Entities.Business;
@@ -11,14 +12,18 @@ public sealed record PipelineProjectSnapshot(
     string? PipelineId,
     string? CurrentStage,
     string? StageStatus,
-    string? StageNote);
+    string? StageNote,
+    string? TaskOrigin = null,
+    string? SelectedStagesJson = null);
 
-/// <summary>工序执行结果：成功带备注，失败带可展示原因。</summary>
-public sealed record StageExecutionResult(bool Success, string? Note, string? Message)
+/// <summary>工序执行结果：成功带备注，阻塞（如触发 HITL 审批）置 blocked，失败带可展示原因。</summary>
+public sealed record StageExecutionResult(bool Success, string? Note, string? Message, bool Blocked = false)
 {
-    public static StageExecutionResult Ok(string? note = null) => new(true, note, null);
+    public static StageExecutionResult Ok(string? note = null) => new(true, note, null, false);
 
-    public static StageExecutionResult Fail(string message) => new(false, null, message);
+    public static StageExecutionResult Pending(string note) => new(false, note, note, true);
+
+    public static StageExecutionResult Fail(string message) => new(false, null, message, false);
 }
 
 /// <summary>执行器上下文。</summary>
@@ -30,12 +35,18 @@ public sealed record PipelineStageContext(
 
 /// <summary>
 /// 工序执行器：按 <see cref="Code"/> 与 YAML 的 stage.code 对应注册。
-/// 未注册执行器的自动工序会置 blocked（可人工完成），绝不伪造执行成功。
+/// 未注册执行器的自动工序会检查 <see cref="IAgentStageExecutor"/>；仍无处理者才置 blocked。
 /// </summary>
 public interface IPipelineStageExecutor
 {
     string Code { get; }
 
+    Task<StageExecutionResult> ExecuteAsync(PipelineStageContext context, CancellationToken cancellationToken);
+}
+
+/// <summary>通用 Agent 工序兜底执行器：当配方工序配置了 agent 且无专用代码执行器时接管执行。</summary>
+public interface IAgentStageExecutor
+{
     Task<StageExecutionResult> ExecuteAsync(PipelineStageContext context, CancellationToken cancellationToken);
 }
 
@@ -57,7 +68,7 @@ public sealed class SqlPipelineProjectStore(ISqlSugarClient db) : IPipelineProje
             ? null
             : new PipelineProjectSnapshot(
                 row.ProjectNo, row.SelectionSource, row.PipelineId,
-                row.CurrentStage, row.StageStatus, row.StageNote);
+                row.CurrentStage, row.StageStatus, row.StageNote, row.TaskOrigin, row.SelectedStagesJson);
     }
 
     public void Save(PipelineProjectSnapshot snapshot)
@@ -118,7 +129,8 @@ public sealed class PipelineOrchestrator(
     PipelineCatalog catalog,
     IEnumerable<IPipelineStageExecutor> executors,
     ILogger<PipelineOrchestrator> logger,
-    PipelineRunControl? runControl = null)
+    PipelineRunControl? runControl = null,
+    IAgentStageExecutor? agentExecutor = null)
 {
     private const string DoneNote = "流水线已完成";
     private readonly PipelineRunControl _runControl = runControl ?? new PipelineRunControl();
@@ -126,6 +138,10 @@ public sealed class PipelineOrchestrator(
     public PipelineStateView GetState(string projectNo)
     {
         var project = RequireProject(projectNo);
+        if (IsPersonal(project))
+        {
+            return Personal(project);
+        }
         var recipe = ResolveRecipe(project);
         if (recipe is null)
         {
@@ -141,6 +157,7 @@ public sealed class PipelineOrchestrator(
     public async Task<PipelineStateView> AdvanceAsync(string projectNo, CancellationToken cancellationToken = default)
     {
         var project = RequireProject(projectNo);
+        RejectWorkflowAction(project, "推进");
         var recipe = ResolveRecipe(project)
             ?? throw ApiException.Validation($"选品来源「{project.SelectionSource}」未配置工作流配方（pipelines/*.yaml）");
 
@@ -205,7 +222,10 @@ public sealed class PipelineOrchestrator(
             }
 
             var executor = FindExecutor(stage.Code);
-            if (executor is null)
+            var hasAgentFallback = executor is null
+                && agentExecutor is not null
+                && !string.IsNullOrWhiteSpace(stage.Agent);
+            if (executor is null && !hasAgentFallback)
             {
                 var reason = $"工序 {stage.Code} 未接入执行器（agent={stage.Agent ?? "-"}, skill={stage.Skill ?? "-"}），需人工完成后继续";
                 projectNow = Persist(projectNow, recipe, stage, PipelineStageStatus.Blocked, reason);
@@ -217,8 +237,10 @@ public sealed class PipelineOrchestrator(
             StageExecutionResult result;
             try
             {
-                result = await executor.ExecuteAsync(
-                    new PipelineStageContext(projectNo, projectNow, recipe, stage), runToken).ConfigureAwait(false);
+                var stageContext = new PipelineStageContext(projectNo, projectNow, recipe, stage);
+                result = executor is not null
+                    ? await executor.ExecuteAsync(stageContext, runToken).ConfigureAwait(false)
+                    : await agentExecutor!.ExecuteAsync(stageContext, runToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
@@ -239,6 +261,14 @@ public sealed class PipelineOrchestrator(
             if (_runControl.Reason(projectNo) is not null)
             {
                 return BuildStoppedState(projectNo, recipe, stage);
+            }
+
+            if (result.Blocked)
+            {
+                var blockReason = result.Note ?? result.Message ?? "等待外部或人工审批";
+                projectNow = Persist(projectNow, recipe, stage, PipelineStageStatus.Blocked, blockReason);
+                logger.LogInformation("流水线挂起等待审批: {Project} stage={Stage} note={Note}", projectNo, stage.Code, blockReason);
+                return BuildState(projectNow, recipe, stage, PipelineStageStatus.Blocked);
             }
 
             if (!result.Success)
@@ -267,6 +297,7 @@ public sealed class PipelineOrchestrator(
         string projectNo, bool approved, string? note, CancellationToken cancellationToken = default)
     {
         var project = RequireProject(projectNo);
+        RejectWorkflowAction(project, "审批");
         var recipe = ResolveRecipe(project)
             ?? throw ApiException.Validation($"选品来源「{project.SelectionSource}」未配置工作流配方（pipelines/*.yaml）");
 
@@ -313,6 +344,7 @@ public sealed class PipelineOrchestrator(
         string projectNo, string? note, CancellationToken cancellationToken = default)
     {
         var project = RequireProject(projectNo);
+        RejectWorkflowAction(project, "标记完成");
         var recipe = ResolveRecipe(project)
             ?? throw ApiException.Validation($"选品来源「{project.SelectionSource}」未配置工作流配方（pipelines/*.yaml）");
 
@@ -345,6 +377,7 @@ public sealed class PipelineOrchestrator(
     public PipelineStateView Pause(string projectNo, string? note)
     {
         var project = RequireProject(projectNo);
+        RejectWorkflowAction(project, "暂停");
         var recipe = ResolveRecipe(project)
             ?? throw ApiException.Validation($"选品来源「{project.SelectionSource}」未配置工作流配方（pipelines/*.yaml）");
 
@@ -380,6 +413,7 @@ public sealed class PipelineOrchestrator(
         string projectNo, string? note, CancellationToken cancellationToken = default)
     {
         var project = RequireProject(projectNo);
+        RejectWorkflowAction(project, "恢复");
         var recipe = ResolveRecipe(project)
             ?? throw ApiException.Validation($"选品来源「{project.SelectionSource}」未配置工作流配方（pipelines/*.yaml）");
 
@@ -413,6 +447,18 @@ public sealed class PipelineOrchestrator(
     public PipelineStateView Cancel(string projectNo, string? note)
     {
         var project = RequireProject(projectNo);
+        // 个人任务没有工作流工序：终止 = 关闭任务单，候选池数据保留可追溯
+        if (IsPersonal(project))
+        {
+            var closed = project with
+            {
+                StageStatus = PipelineStageStatus.Cancelled,
+                StageNote = string.IsNullOrWhiteSpace(note) ? "个人任务已终止" : note!.Trim(),
+            };
+            store.Save(closed);
+            logger.LogInformation("个人任务已终止: {Project}", projectNo);
+            return Personal(closed);
+        }
         var recipe = ResolveRecipe(project)
             ?? throw ApiException.Validation($"选品来源「{project.SelectionSource}」未配置工作流配方（pipelines/*.yaml）");
 
@@ -450,9 +496,104 @@ public sealed class PipelineOrchestrator(
             ?? throw ApiException.Validation($"商品不存在: {projectNo}");
     }
 
-    /// <summary>先按已绑定配方，再按来源映射（都由 YAML 声明），不做来源硬编码。</summary>
-    private PipelineRecipe? ResolveRecipe(PipelineProjectSnapshot project) =>
-        catalog.Get(project.PipelineId) ?? catalog.ResolveBySource(project.SelectionSource);
+    /// <summary>先按已绑定配方，再按来源映射（都由 YAML 声明），再应用「可拆可合」自定义工序切片。</summary>
+    private PipelineRecipe? ResolveRecipe(PipelineProjectSnapshot project)
+    {
+        var recipe = catalog.Get(project.PipelineId) ?? catalog.ResolveBySource(project.SelectionSource);
+        return recipe is null ? null : ApplyStageSlice(recipe, project.SelectedStagesJson);
+    }
+
+    /// <summary>
+    /// 可拆可合切片：按任务选择的工序 code 集合裁剪配方并按顺序重连 Next 指针；
+    /// 未指定或解析为空时返回完整配方，保证向后兼容。
+    /// </summary>
+    public static PipelineRecipe ApplyStageSlice(PipelineRecipe recipe, string? selectedStagesJson)
+    {
+        var codes = ParseSelectedStages(selectedStagesJson);
+        if (codes.Count == 0)
+        {
+            return recipe;
+        }
+
+        var selected = new List<PipelineStage>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var code in codes)
+        {
+            var stage = recipe.FindStage(code);
+            if (stage is null || !seen.Add(stage.Code))
+            {
+                continue;
+            }
+            selected.Add(new PipelineStage
+            {
+                Code = stage.Code,
+                Name = stage.Name,
+                Type = stage.Type,
+                Agent = stage.Agent,
+                Skill = stage.Skill,
+                Mode = stage.Mode,
+                Panel = stage.Panel,
+                AutoRule = stage.AutoRule,
+                RequireHuman = stage.RequireHuman,
+                Next = null,
+            });
+        }
+
+        if (selected.Count == 0)
+        {
+            return recipe;
+        }
+
+        for (var i = 0; i < selected.Count - 1; i++)
+        {
+            selected[i].Next = selected[i + 1].Code;
+        }
+        selected[^1].Next = null;
+
+        return new PipelineRecipe
+        {
+            PipelineId = recipe.PipelineId,
+            Name = recipe.Name,
+            TriggerSource = recipe.TriggerSource,
+            Description = recipe.Description,
+            Enabled = recipe.Enabled,
+            Stages = selected,
+        };
+    }
+
+    public static IReadOnlyList<string> ParseSelectedStages(string? selectedStagesJson)
+    {
+        if (string.IsNullOrWhiteSpace(selectedStagesJson))
+        {
+            return [];
+        }
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<List<string>>(selectedStagesJson);
+            return parsed?
+                .Select(s => (s ?? string.Empty).Trim())
+                .Where(s => s.Length > 0)
+                .Distinct(StringComparer.Ordinal)
+                .ToList() ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>个人任务（选品 Agent 自建）不挂工作流：只做候选池采集，推进/审批/暂停对它无意义。</summary>
+    private static bool IsPersonal(PipelineProjectSnapshot project) =>
+        string.Equals(project.TaskOrigin?.Trim(), "personal", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>个人任务里不属于工作流的操作，统一给出可读拒绝，而不是「未匹配配方」。</summary>
+    private static void RejectWorkflowAction(PipelineProjectSnapshot project, string action)
+    {
+        if (IsPersonal(project))
+        {
+            throw ApiException.Validation($"个人任务不走系统工作流，无需{action}");
+        }
+    }
 
     private IPipelineStageExecutor? FindExecutor(string code) =>
         executors.FirstOrDefault(e => string.Equals(e.Code, code, StringComparison.OrdinalIgnoreCase));
@@ -474,6 +615,26 @@ public sealed class PipelineOrchestrator(
 
     private static string Normalize(string? status) =>
         string.IsNullOrWhiteSpace(status) ? PipelineStageStatus.Pending : status!.Trim();
+
+    /// <summary>个人任务的「无工作流」状态：没有工序、没有推进/审批能力，也不伪造 Error。</summary>
+    private static PipelineStateView Personal(PipelineProjectSnapshot project) => new(
+        project.ProjectNo,
+        null,
+        null,
+        project.SelectionSource,
+        null,
+        null,
+        Normalize(project.StageStatus),
+        project.StageNote,
+        null,
+        0,
+        0,
+        false,
+        false,
+        false,
+        false,
+        null,
+        []);
 
     private static PipelineStateView Unconfigured(PipelineProjectSnapshot project) => new(
         project.ProjectNo,

@@ -35,6 +35,17 @@ function bridgeNotReady(ctx, feature) {
   );
 }
 
+async function ensureBridgeReady(ctx, feature) {
+  let err = bridgeNotReady(ctx, feature);
+  if (!err) return;
+  const deadline = Date.now() + 3000;
+  while (err && /HELLO|等待探针/.test(err.message) && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 200));
+    err = bridgeNotReady(ctx, feature);
+  }
+  if (err) throw err;
+}
+
 // ------------------------------------------------------------------ meta 三件套
 
 function metaHealth(args, ctx) {
@@ -79,7 +90,12 @@ function metaDescribe(args, ctx) {
       maxConcurrency: 1, // 罗盘页面同一时刻只允许一个采集任务，避免并发翻页触发风控
       toolCount: ctx.tools.length,
       probeTimeoutMs: 20000,
-      ledgerRetentionDays: 30
+      ledgerRetentionDays: 30,
+      maxProductRankPages: 20,
+      maxWordRankPages: 20,
+      maxWordProductsPages: 5,
+      defaultTopLimit: 200,
+      maxTopLimit: 1000
     },
     capabilities: {
       semanticTools: true,
@@ -132,27 +148,23 @@ function metaListOperations(args, ctx) {
 // ------------------------------------------------------------------ 4 个语义工具
 // 步骤 1 仅定义 schema 与离线守卫；真实采集链路在步骤 5 接入（bridge → probe → parser → filter）。
 
-function compassCategories(args, ctx) {
-  const err = bridgeNotReady(ctx, '类目树同步');
-  if (err) throw err;
+async function compassCategories(args, ctx) {
+  await ensureBridgeReady(ctx, '类目树同步');
   return ctx.compass.syncCategories(args);
 }
 
-function compassProductRank(args, ctx) {
-  const err = bridgeNotReady(ctx, '商品榜单采集');
-  if (err) throw err;
+async function compassProductRank(args, ctx) {
+  await ensureBridgeReady(ctx, '商品榜单采集');
   return ctx.compass.fetchProductRank(args);
 }
 
-function compassSearchWords(args, ctx) {
-  const err = bridgeNotReady(ctx, '搜索词分析');
-  if (err) throw err;
+async function compassSearchWords(args, ctx) {
+  await ensureBridgeReady(ctx, '搜索词分析');
   return ctx.compass.fetchSearchWords(args);
 }
 
-function compassWordProducts(args, ctx) {
-  const err = bridgeNotReady(ctx, '词下商品采集');
-  if (err) throw err;
+async function compassWordProducts(args, ctx) {
+  await ensureBridgeReady(ctx, '词下商品采集');
   return ctx.compass.fetchWordProducts(args);
 }
 
@@ -226,7 +238,9 @@ const TOOLS = [
         },
         categoryId: { type: 'string', description: '类目 id（可选，缺省为全部类目）' },
         dateRange: { type: 'string', description: '统计周期，如 day / week / month（可选）' },
-        pages: { type: 'integer', description: '翻页数上限，默认 1，最大 10' },
+        pages: { type: 'integer', description: '翻页数上限，默认 1，最大 20' },
+        limit: { type: 'integer', description: '返回 top 商品条数上限，默认 200，范围 1~1000' },
+        topLimit: { type: 'integer', description: 'limit 的别名参数（返回 top 条数上限），默认 200，范围 1~1000' },
         filters: { type: 'object', description: '二级筛选条件（c1 字典指标 + 阈值），见筛选 DSL' },
         operationId: { type: 'string', description: '平台下发的幂等操作流水号（可选）' }
       }
@@ -242,7 +256,9 @@ const TOOLS = [
       properties: {
         categoryId: { type: 'string', description: '类目 id（可选）' },
         dateRange: { type: 'string', description: '统计周期（可选，缺省取罗盘最新日期）' },
-        pages: { type: 'integer', description: '翻页数上限，默认 1，最大 10' },
+        pages: { type: 'integer', description: '翻页数上限，默认 1，最大 20' },
+        limit: { type: 'integer', description: '返回 top 搜索词条数上限，默认 200，范围 1~1000' },
+        topLimit: { type: 'integer', description: 'limit 的别名参数（返回 top 条数上限），默认 200，范围 1~1000' },
         filters: { type: 'object', description: '搜索词二级筛选条件' },
         operationId: { type: 'string', description: '平台下发的幂等操作流水号（可选）' }
       }
@@ -263,6 +279,8 @@ const TOOLS = [
           description: '搜索词列表（通常来自 get_compass_search_words 的结果）'
         },
         pages: { type: 'integer', description: '每个词的翻页数上限，默认 1，最大 5' },
+        limit: { type: 'integer', description: '返回 top 商品条数上限，默认 200，范围 1~1000' },
+        topLimit: { type: 'integer', description: 'limit 的别名参数（返回 top 条数上限），默认 200，范围 1~1000' },
         filters: { type: 'object', description: '商品二级筛选条件' },
         operationId: { type: 'string', description: '平台下发的幂等操作流水号（可选）' }
       }
@@ -320,9 +338,17 @@ function validateArgs(tool, args) {
     }
   }
   // 翻页数硬上限：避免一次任务过长触发平台风控
-  const maxPages = tool.name === 'get_compass_word_products' ? 5 : 10;
+  const maxPages = tool.name === 'get_compass_word_products' ? 5 : 20;
   if (args && typeof args.pages === 'number' && args.pages > maxPages) {
     throw new ToolError(ErrorCodes.ValidationError, `pages 不能超过 ${maxPages}`);
+  }
+  for (const limitKey of ['limit', 'topLimit']) {
+    if (args && args[limitKey] !== undefined && args[limitKey] !== null) {
+      const val = args[limitKey];
+      if (!Number.isInteger(val) || val < 1 || val > 1000) {
+        throw new ToolError(ErrorCodes.ValidationError, `参数 ${limitKey} 必须是 1~1000 的整数`);
+      }
+    }
   }
   if (args && Array.isArray(args.words) && args.words.length > 30) {
     throw new ToolError(ErrorCodes.ValidationError, 'words 一次最多 30 个');

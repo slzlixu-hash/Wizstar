@@ -308,6 +308,18 @@ public static class OperationId
         return $"op-{date}-{hash}";
     }
 
+    public static string Generate(string serverId, string toolName, string canonicalArgs, string? tenantScope)
+    {
+        if (string.IsNullOrWhiteSpace(tenantScope))
+        {
+            return Generate(serverId, toolName, canonicalArgs);
+        }
+
+        var date = DateTime.UtcNow.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+        var hash = Sha256Hex($"{serverId}|{toolName}|{tenantScope.Trim()}|{canonicalArgs}")[..16];
+        return $"op-{date}-{hash}";
+    }
+
     public static string ArgsDigest(string argsJson) => Sha256Hex(argsJson);
 
     private static string Sha256Hex(string value)

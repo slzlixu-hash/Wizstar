@@ -37,7 +37,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="agent_key")]           
+           [SugarColumn(ColumnName="agent_key", Length=32)]           
            public string AgentKey {get;set;}
 
            /// <summary>
@@ -45,7 +45,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="step_code")]           
+           [SugarColumn(ColumnName="step_code", Length=64)]           
            public string StepCode {get;set;}
 
            /// <summary>
@@ -53,7 +53,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="status")]           
+           [SugarColumn(ColumnName="status", Length=32)]           
            public string Status {get;set;}
 
            /// <summary>
@@ -61,7 +61,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="operator")]           
+           [SugarColumn(ColumnName="operator", Length=64, IsNullable=true)]           
            public string Operator {get;set;}
 
            /// <summary>
@@ -69,7 +69,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="notes")]           
+           [SugarColumn(ColumnName="notes", Length=512, IsNullable=true)]           
            public string Notes {get;set;}
 
            /// <summary>
@@ -77,7 +77,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="elapsed_ms")]           
+           [SugarColumn(ColumnName="elapsed_ms", IsNullable=true)]           
            public int? ElapsedMs {get;set;}
 
            /// <summary>

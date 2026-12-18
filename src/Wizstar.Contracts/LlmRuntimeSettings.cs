@@ -11,7 +11,8 @@ public sealed record LlmRuntimeSettings(
     string? ApiKey,
     double Temperature = 0.7,
     int MaxOutputTokens = 2048,
-    int TimeoutSeconds = 120);
+    int TimeoutSeconds = 120,
+    int MaxResultChars = 16000);
 
 /// <summary>
 /// LLM 运行时配置源。实现必须自行吞掉存储异常并返回 null（不得让健康检查 / 对话因配置库异常而失败）。

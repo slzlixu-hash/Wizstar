@@ -117,12 +117,13 @@ check('B. 服务端 bridge 确有一次性 CHALLENGE 与轮换', () => {
   assert(/HELLO_TIMEOUT_MS/.test(bridge));
 });
 
-// ------------------------------------------------------------- C. Request body
-check('C. fetch 入参为 Request 时读取自身 body 并重建', () => {
-  assert(/input instanceof Request/.test(inject));
-  assert(/input\.clone\(\)\.text\(\)/.test(inject), '必须读 Request 自身 body');
-  assert(/rewriteBody\(body, rule\)/.test(inject));
-  assert(/method: input\.method/.test(inject));
+// ------------------------------------------------------------- C. fetch 只捕获不改请求（保护 a_bogus）
+check('C. fetch 链式调用原生且只克隆读响应，不改写 URL/body', () => {
+  assert(/await nativeFetch\(input, init\)/.test(inject), 'fetch 未链式调用原生函数');
+  assert(/response\.clone\(\)/.test(inject), '未克隆响应读取 body');
+  // 根因修复：任何对请求 URL/body 的改写都会破坏罗盘 a_bogus 签名
+  assert.strictEqual(/normalizeFetchInput/.test(inject), false, '仍存在 fetch 请求改写函数');
+  assert.strictEqual(/applyQuery\(url, rule/.test(inject), false, 'fetch 仍改写 URL');
 });
 check('C. JSON 深合并 / urlencoded 两种 body 改写', () => {
   assert(/deepMerge/.test(inject));
@@ -184,10 +185,13 @@ check('SW / content / inject 与 bridge 的 type 集合对齐', () => {
   assert(/CATEGORY_DATA/.test(inject) && /CATEGORY_DATA/.test(content));
 });
 check('SW 指令集覆盖 content 的动作集', () => {
-  for (const action of ['PAGE_FETCH', 'SET_RULES', 'SWITCH_TAB', 'NEXT_PAGE', 'PAGINATION', 'WAIT_CAPTURE', 'GET_CATEGORY', 'READ_PRICES', 'PING']) {
+  for (const action of ['PAGE_FETCH', 'SET_RULES', 'SWITCH_TAB', 'NEXT_PAGE', 'PAGINATION', 'WAIT_CAPTURE', 'GET_CATEGORY', 'READ_PRICES', 'WAIT_READY', 'CLEAR_CATEGORY', 'CAPTURE_SEARCH_WORDS', 'CAPTURE_WORD_PRODUCTS', 'PING']) {
     assert(sw.includes(`case '${action}'`), `SW 缺 ${action}`);
     assert(content.includes(`case '${action}'`), `content 缺 ${action}`);
   }
+  assert(sw.includes("case 'ENSURE_PAGE'"), 'SW 缺 ENSURE_PAGE');
+  assert(/ALLOWED_HOSTS/.test(sw), 'SW 跳转缺域名白名单');
+  assert(/isAllowedCompassUrl/.test(sw), 'SW 跳转缺 URL 白名单校验函数');
 });
 check('SW 有断线重连与代际号校验', () => {
   assert(/scheduleReconnect/.test(sw));
@@ -229,6 +233,13 @@ check('类目接口与 DOM 选择器齐全', () => {
     assert(d[k], `DOM 选择器缺 ${k}`);
   }
 });
+check('selectors.pages 配置齐全（商品榜单 + 搜索词分析）', () => {
+  assert(selectors.pages && selectors.pages.productRank, '缺 pages.productRank');
+  assert(selectors.pages && selectors.pages.searchAnalysis, '缺 pages.searchAnalysis');
+  assert.strictEqual(selectors.pages.productRank.url, 'https://compass.jinritemai.com/shop/chance/merchandise-product-rank');
+  assert(selectors.pages.searchAnalysis.url.startsWith('https://compass.jinritemai.com/'), 'searchAnalysis.url 非法');
+});
+
 check('价格解析拆 min/suggested 且不硬编码 0.01', () => {
   const code = codeOnly(content);
   assert(/isRange/.test(code));

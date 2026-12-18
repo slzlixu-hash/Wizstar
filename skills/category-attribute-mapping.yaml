@@ -7,6 +7,7 @@ code: category-attribute-mapping
 name: 类目属性映射
 description: 将商品参数映射到微信小店/抖音类目属性与必填项
 agent: publisher
+category: 店铺与上架
 enabled: true
 trigger_mode: chat
 allowed_tools: []

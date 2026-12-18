@@ -37,7 +37,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:1688
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="supplier_platform")]           
+           [SugarColumn(ColumnName="supplier_platform", Length=32)]           
            public string SupplierPlatform {get;set;}
 
            /// <summary>
@@ -45,7 +45,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="supplier_shop_name")]           
+           [SugarColumn(ColumnName="supplier_shop_name", Length=128)]           
            public string SupplierShopName {get;set;}
 
            /// <summary>
@@ -53,7 +53,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="supplier_shop_url")]           
+           [SugarColumn(ColumnName="supplier_shop_url", Length=512, IsNullable=true)]           
            public string SupplierShopUrl {get;set;}
 
            /// <summary>
@@ -61,7 +61,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="supplier_offer_id")]           
+           [SugarColumn(ColumnName="supplier_offer_id", Length=64)]           
            public string SupplierOfferId {get;set;}
 
            /// <summary>
@@ -69,7 +69,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="supplier_offer_url")]           
+           [SugarColumn(ColumnName="supplier_offer_url", Length=512, IsNullable=true)]           
            public string SupplierOfferUrl {get;set;}
 
            /// <summary>
@@ -77,7 +77,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="factory_score")]           
+           [SugarColumn(ColumnName="factory_score", Length=3, DecimalDigits=2, IsNullable=true)]           
            public decimal? FactoryScore {get;set;}
 
            /// <summary>
@@ -93,7 +93,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:0.00
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="shipping_fee")]           
+           [SugarColumn(ColumnName="shipping_fee", Length=10, DecimalDigits=2)]           
            public decimal ShippingFee {get;set;}
 
            /// <summary>
@@ -101,7 +101,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="dispatch_address")]           
+           [SugarColumn(ColumnName="dispatch_address", Length=128, IsNullable=true)]           
            public string DispatchAddress {get;set;}
 
            /// <summary>
@@ -117,7 +117,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(IsJson=true)]           
+           [SugarColumn(ColumnName="raw_payload_json", ColumnDataType="json", IsNullable=true)]           
            public string RawPayloadJson {get;set;} // JSON 文本
 
            /// <summary>

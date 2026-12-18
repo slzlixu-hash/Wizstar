@@ -58,6 +58,28 @@ public sealed class ChatClientProvider(
         }
     }
 
+    /// <summary>解析当前 Agent 生效的工具输出字符上限（默认 16,000，防误配 <= 0 时回退默认值）。</summary>
+    public int GetEffectiveMaxResultChars(string? agentKey = null)
+    {
+        var (settings, _) = ResolveSettings(agentKey);
+        var configured = settings?.MaxResultChars
+            ?? configuration.GetValue<int?>("LLM:MaxResultChars")
+            ?? configuration.GetValue<int?>("ToolSpill:MaxResultChars")
+            ?? Tools.WizstarToolFunction.DefaultMaxResultChars;
+
+        return configured > 0 ? configured : Tools.WizstarToolFunction.DefaultMaxResultChars;
+    }
+
+    /// <summary>
+    /// 解析多轮工具循环保留的最近原文轮次数（默认 2；允许 0 表示全部折叠，负数回退默认 2）。
+    /// </summary>
+    public int GetEffectiveRecentToolTurnsToKeep(string? agentKey = null)
+    {
+        _ = agentKey;
+        var configured = configuration.GetValue<int?>("LLM:RecentToolTurnsToKeep") ?? 2;
+        return configured >= 0 ? configured : 2;
+    }
+
     private (LlmRuntimeSettings? Settings, string? Reason) ResolveSettings(string? agentKey)
     {
         try

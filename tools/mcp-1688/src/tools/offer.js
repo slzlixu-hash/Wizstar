@@ -1,51 +1,94 @@
 import { withPage, pageState, stateError, sleep } from '../browser.js';
-import { parseMtop } from '../mtop.js';
 import { T } from '../config.js';
+import {
+  SKU_API,
+  MMGA_API,
+  DESC_API,
+  NON_PRODUCT_IMAGE_RE,
+  normalizeUrl,
+  toNum,
+  parsePriceNumbers,
+  parseShipHoursFromText,
+  uniqueUrls,
+  decodeDescBuffer,
+  decodeDescPayloadEntry,
+  decodeResponseText,
+  parseProvinceCity,
+  parseMtopPayloads,
+  findSkuModel,
+  slimSku,
+  extractFullSkus,
+  extractPrice,
+  extractPriceTiers,
+  parseDescPayload,
+  extractMedia,
+  extractFreight,
+  extractSupplierAndLocation,
+  extractMetrics,
+  resolveInitData,
+  extractOfferDetails,
+} from '../parsers/offer-parser.js';
+import { collectOfferDomData } from '../shared/offer-dom-collector.js';
 
-const SKU_API = /wosc\.queryofferskuselectormodel/i;
-
-function findSkuModel(raws) {
-  for (const raw of raws) {
-    try {
-      const json = parseMtop(raw);
-      const m = json?.data?.skuSelectorBizModel;
-      if (m) return m;
-    } catch {
-      /* ignore */
-    }
-  }
-  return null;
-}
-
-function slimSku(m) {
-  if (!m) return null;
-  const props = (m.skuProps || []).map((p) => ({
-    name: p.prop,
-    values: (p.value || []).map((v) => v.name).slice(0, 30),
-  }));
-  return {
-    price: m.skuPriceScale ?? null,
-    multiPrice: m.skuMultiPriceScale ?? null,
-    props,
-    skuCount: Object.keys(m.skuInfoMap || {}).length,
-    skus: Object.keys(m.skuInfoMap || {}).slice(0, 40).map((k) => k.replace(/&gt;/g, '>')),
-  };
-}
+export {
+  SKU_API,
+  MMGA_API,
+  DESC_API,
+  NON_PRODUCT_IMAGE_RE,
+  normalizeUrl,
+  toNum,
+  parsePriceNumbers,
+  parseShipHoursFromText,
+  uniqueUrls,
+  decodeDescBuffer,
+  decodeDescPayloadEntry,
+  decodeResponseText,
+  parseProvinceCity,
+  parseMtopPayloads,
+  findSkuModel,
+  slimSku,
+  extractFullSkus,
+  extractPrice,
+  extractPriceTiers,
+  parseDescPayload,
+  extractMedia,
+  extractFreight,
+  extractSupplierAndLocation,
+  extractMetrics,
+  resolveInitData,
+  extractOfferDetails,
+};
 
 /**
  * 商品详情。
- * 页面数据不只在 XHR 里：标题/公司名在服务端渲染的 DOM 中，
- * 价格与 SKU 在 mtop.1688.wosc.queryofferskuselectormodel 的 skuSelectorBizModel 里。
+ * 页面数据由 wosc（SKU/价格/主图/运费）、mmga（卖点/属性/履约指标）、
+ * desc（详情图文）、SSR 数据与 DOM 共同组成。
  */
-export async function getOffer({ offerId }) {
+export async function getOffer(
+  { offerId },
+  { runInPage = withPage, waitTimeoutMs = 15000, settleMs = 800, scrollDelayMs = 800 } = {},
+) {
   if (!/^\d+$/.test(String(offerId))) throw new Error('offerId 必须是数字');
 
-  return withPage(async (page) => {
-    const raws = [];
+  return runInPage(async (page) => {
+    const mtopRaws = [];
+    const descPayloads = [];
+    let hasWosc = false;
+
     const onResponse = async (resp) => {
-      if (!SKU_API.test(resp.url())) return;
+      const respUrl = typeof resp.url === 'function' ? resp.url() : '';
+      const isSku = SKU_API.test(respUrl);
+      const isMmga = MMGA_API.test(respUrl);
+      const isDesc = DESC_API.test(respUrl);
+      if (!isSku && !isMmga && !isDesc) return;
       try {
-        raws.push(await resp.text());
+        const text = isDesc ? await decodeResponseText(resp) : await resp.text();
+        if (isDesc) {
+          if (typeof text === 'string' && text.trim()) descPayloads.push(text);
+        } else {
+          mtopRaws.push(text);
+          if (isSku) hasWosc = true;
+        }
       } catch {
         /* ignore */
       }
@@ -54,41 +97,81 @@ export async function getOffer({ offerId }) {
 
     try {
       const url = `https://detail.1688.com/offer/${offerId}.html`;
-      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: T.nav });
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: T.nav, referer: 'https://www.1688.com/' });
       const bad = stateError(pageState(page));
       if (bad) throw bad;
 
-      // SKU 接口可能晚于首屏，最多等 15s
       const start = Date.now();
-      while (Date.now() - start < 15000 && !raws.length) await sleep(400);
-      await sleep(800);
+      while (Date.now() - start < waitTimeoutMs && !hasWosc) {
+        await sleep(400);
+      }
+      if (settleMs > 0) await sleep(settleMs);
+      if (!mtopRaws.length) {
+        const postWaitBad = stateError(pageState(page));
+        if (postWaitBad) throw postWaitBad;
+      }
 
-      const dom = await page.evaluate(() => {
-        const txt = (sels) => {
-          for (const s of sels) {
-            const el = document.querySelector(s);
-            if (el && el.innerText && el.innerText.trim()) return el.innerText.trim();
+      if (scrollDelayMs > 0 && !descPayloads.length) {
+        await page
+          .evaluate(() => {
+            window.scrollTo?.(0, Math.min(1500, document.body?.scrollHeight || 1500));
+          })
+          .catch(() => {});
+        await sleep(scrollDelayMs);
+        if (!descPayloads.length) {
+          await page
+            .evaluate(() => {
+              window.scrollTo?.(0, Math.min(3200, document.body?.scrollHeight || 3200));
+            })
+            .catch(() => {});
+          await sleep(Math.round(scrollDelayMs * 1.25));
+        }
+      }
+
+      const dom = await page.evaluate(collectOfferDomData);
+
+      if (!descPayloads.length) {
+        const initResolved = resolveInitData(dom);
+        const detailUrl = normalizeUrl(initResolved?.detailUrl);
+        if (detailUrl) {
+          let fetchedDesc = null;
+          if (typeof page.request?.get === 'function') {
+            try {
+              const resp = await page.request.get(detailUrl, {
+                headers: { referer: url },
+                timeout: 10_000,
+              });
+              if (typeof resp?.ok === 'function' ? resp.ok() : true) {
+                fetchedDesc = await decodeResponseText(resp);
+              }
+            } catch {
+              fetchedDesc = null;
+            }
           }
-          return null;
-        };
-        return {
-          documentTitle: document.title,
-          company: txt(['h1', '[class*="company-name"]', '[class*="shop-name"]', '.company-name']),
-          priceText: txt(['[class*="price-text"]', '[class*="price"] .value', '.price-text']),
-        };
-      });
+          if ((!fetchedDesc || !String(fetchedDesc).trim()) && typeof page.evaluate === 'function') {
+            try {
+              const inPageText = await page.evaluate(async (u) => {
+                try {
+                  const r = await fetch(u, { credentials: 'include' });
+                  return r.ok ? await r.text() : null;
+                } catch {
+                  return null;
+                }
+              }, detailUrl);
+              if (typeof inPageText === 'string' && inPageText.trim()) {
+                fetchedDesc = inPageText;
+              }
+            } catch {
+              /* ignore */
+            }
+          }
+          if (typeof fetchedDesc === 'string' && fetchedDesc.trim()) {
+            descPayloads.push(fetchedDesc);
+          }
+        }
+      }
 
-      const sku = slimSku(findSkuModel(raws));
-      const title = String(dom.documentTitle || '').replace(/\s*-\s*阿里巴巴\s*$/, '').trim();
-
-      return {
-        offerId: String(offerId),
-        url,
-        title,
-        price: sku?.multiPrice || sku?.price || null,
-        supplier: dom.company,
-        sku,
-      };
+      return extractOfferDetails({ offerId, url, mtopRaws, descPayloads, dom });
     } finally {
       page.off('response', onResponse);
     }

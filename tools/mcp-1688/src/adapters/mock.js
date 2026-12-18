@@ -16,7 +16,13 @@ const FIXTURES = {
     offerId: '674199987929',
     title: '艾草防臭鞋垫 春夏薄款透气吸汗 男女软底舒适',
     price: { text: '¥2.80', min: 2.8, max: 3.2 },
-    supplier: { name: '义乌市康足日用品厂', shopUrl: 'https://shop.1688.com/xxxx', years: 7 },
+    supplier: {
+      name: '义乌市康足日用品厂',
+      shopUrl: 'https://shop.1688.com/xxxx',
+      years: 7,
+      verified: { factory: true, business: true, superFactory: false },
+      tags: ['源头工厂', '48小时发货', '7天包换'],
+    },
     location: { province: '浙江', city: '金华' },
     bizType: '生产厂家',
     verified: { factory: true, business: true, superFactory: false },
@@ -37,7 +43,28 @@ const FIXTURES = {
     isAd: false,
     url: 'https://detail.1688.com/offer/674199987929.html',
     image: 'https://cbu01.alicdn.com/img/ibank/mock-1.jpg',
+    mainImages: [
+      'https://cbu01.alicdn.com/img/ibank/mock-1.jpg',
+      'https://cbu01.alicdn.com/img/ibank/mock-1-2.jpg',
+    ],
+    detailImages: [
+      'https://cbu01.alicdn.com/img/ibank/mock-1-detail-1.jpg',
+      'https://cbu01.alicdn.com/img/ibank/mock-1-detail-2.jpg',
+    ],
+    description: '艾草植物纤维防臭鞋垫，透气吸汗，男女通用。材质: PU；鞋垫功能: 除臭鞋垫。',
+    videoUrl: 'https://cloud.video.taobao.com/play/u/mock/p/1/e/6/t/1/674199987929.mp4',
     moq: 2,
+    shippingFeeCents: 250,
+    freight: {
+      freeShipping: false,
+      shippingFeeCents: 250,
+      onePieceFreePostage: true,
+      deliveryFee: 'TEMPLATED',
+      templateId: 14116986,
+      unitWeight: 0.06,
+      excludeAreas: ['新疆', '西藏'],
+      text: '¥2.50',
+    },
     sku: {
       price: { begin: 280, end: 320, unit: '分' },
       multiPrice: null,
@@ -45,12 +72,26 @@ const FIXTURES = {
       skuCount: 6,
       skus: ['米白>35-36', '米白>37-38', '灰色>35-36', '灰色>37-38', '黑色>35-36', '黑色>37-38'],
     },
+    skus: [
+      { skuId: '4850543485456', specText: '米白>35-36', price: 2.8, stock: 5000, imageUrl: 'https://cbu01.alicdn.com/img/ibank/mock-1.jpg' },
+      { skuId: '4850543485457', specText: '米白>37-38', price: 2.8, stock: 4800, imageUrl: 'https://cbu01.alicdn.com/img/ibank/mock-1.jpg' },
+      { skuId: '4850543485458', specText: '灰色>35-36', price: 3.0, stock: 4500, imageUrl: 'https://cbu01.alicdn.com/img/ibank/mock-1-2.jpg' },
+      { skuId: '4850543485459', specText: '灰色>37-38', price: 3.0, stock: 4200, imageUrl: 'https://cbu01.alicdn.com/img/ibank/mock-1-2.jpg' },
+      { skuId: '4850543485460', specText: '黑色>35-36', price: 3.2, stock: 4000, imageUrl: 'https://cbu01.alicdn.com/img/ibank/mock-1.jpg' },
+      { skuId: '4850543485461', specText: '黑色>37-38', price: 3.2, stock: 3800, imageUrl: 'https://cbu01.alicdn.com/img/ibank/mock-1.jpg' },
+    ],
   },
   '674199987930': {
     offerId: '674199987930',
     title: '夏季透气艾草鞋垫 吸汗防臭软底 可裁剪',
     price: { text: '¥3.15', min: 3.15, max: 3.6 },
-    supplier: { name: '温州足康鞋材有限公司', shopUrl: 'https://shop.1688.com/yyyy', years: 11 },
+    supplier: {
+      name: '温州足康鞋材有限公司',
+      shopUrl: 'https://shop.1688.com/yyyy',
+      years: 11,
+      verified: { factory: true, business: false, superFactory: true },
+      tags: ['实力工厂', '支持定制'],
+    },
     location: { province: '浙江', city: '温州' },
     bizType: '生产加工',
     verified: { factory: true, business: false, superFactory: true },
@@ -70,7 +111,22 @@ const FIXTURES = {
     isAd: true,
     url: 'https://detail.1688.com/offer/674199987930.html',
     image: 'https://cbu01.alicdn.com/img/ibank/mock-2.jpg',
+    mainImages: ['https://cbu01.alicdn.com/img/ibank/mock-2.jpg'],
+    detailImages: ['https://cbu01.alicdn.com/img/ibank/mock-2-detail-1.jpg'],
+    description: '夏季透气艾草鞋垫，吸汗防臭，支持裁剪与定制。',
+    videoUrl: null,
     moq: 10,
+    shippingFeeCents: 0,
+    freight: {
+      freeShipping: true,
+      shippingFeeCents: 0,
+      onePieceFreePostage: false,
+      deliveryFee: 'FREE',
+      templateId: null,
+      unitWeight: 0.08,
+      excludeAreas: [],
+      text: '包邮',
+    },
     sku: {
       price: { begin: 315, end: 360, unit: '分' },
       multiPrice: null,
@@ -78,12 +134,23 @@ const FIXTURES = {
       skuCount: 3,
       skus: ['35-36', '37-38', '39-40'],
     },
+    skus: [
+      { skuId: '4850543490001', specText: '35-36', price: 3.15, stock: 3000, imageUrl: 'https://cbu01.alicdn.com/img/ibank/mock-2.jpg' },
+      { skuId: '4850543490002', specText: '37-38', price: 3.35, stock: 3200, imageUrl: 'https://cbu01.alicdn.com/img/ibank/mock-2.jpg' },
+      { skuId: '4850543490003', specText: '39-40', price: 3.6, stock: 2800, imageUrl: 'https://cbu01.alicdn.com/img/ibank/mock-2.jpg' },
+    ],
   },
   '674199987931': {
     offerId: '674199987931',
     title: '艾草除臭鞋垫 四季通用 透气减震运动款',
     price: { text: '¥2.45', min: 2.45, max: 2.9 },
-    supplier: { name: '台州市黄岩康步塑料厂', shopUrl: 'https://shop.1688.com/zzzz', years: 4 },
+    supplier: {
+      name: '台州市黄岩康步塑料厂',
+      shopUrl: 'https://shop.1688.com/zzzz',
+      years: 4,
+      verified: { factory: false, business: true, superFactory: false },
+      tags: ['24小时发货'],
+    },
     location: { province: '浙江', city: '台州' },
     bizType: '生产厂家',
     verified: { factory: false, business: true, superFactory: false },
@@ -103,8 +170,26 @@ const FIXTURES = {
     isAd: false,
     url: 'https://detail.1688.com/offer/674199987931.html',
     image: 'https://cbu01.alicdn.com/img/ibank/mock-3.jpg',
+    mainImages: ['https://cbu01.alicdn.com/img/ibank/mock-3.jpg'],
+    detailImages: ['https://cbu01.alicdn.com/img/ibank/mock-3-detail-1.jpg'],
+    description: '四季通用艾草除臭鞋垫，透气减震运动款。',
+    videoUrl: null,
     moq: 5,
+    shippingFeeCents: 300,
+    freight: {
+      freeShipping: false,
+      shippingFeeCents: 300,
+      onePieceFreePostage: false,
+      deliveryFee: 'TEMPLATED',
+      templateId: 14119999,
+      unitWeight: 0.05,
+      excludeAreas: ['新疆', '西藏'],
+      text: '¥3.00',
+    },
     sku: { price: { begin: 245, end: 290, unit: '分' }, multiPrice: null, props: [], skuCount: 1, skus: ['默认'] },
+    skus: [
+      { skuId: '4850543499001', specText: '默认', price: 2.45, stock: 1200, imageUrl: 'https://cbu01.alicdn.com/img/ibank/mock-3.jpg' },
+    ],
   },
 };
 
@@ -138,6 +223,7 @@ export function createMockAdapter() {
     saveDraft: 0,
     submitOrder: 0,
     login: 0,
+    checkLogin: 0,
   };
   /** @type {Array<{method:string, error:Error}>} */
   const queuedFailures = [];
@@ -265,6 +351,18 @@ export function createMockAdapter() {
     async login({ timeoutSec }) {
       note('login');
       return { ok: true, loggedIn: true, imageSearchReady: true, timeoutSec: timeoutSec ?? 300, hint: 'mock 模式：无需登录' };
+    },
+
+    async checkLogin({ probeOnline = true } = {}) {
+      note('checkLogin');
+      return {
+        ok: true,
+        loggedIn: true,
+        state: 'ok',
+        probeOnline,
+        profileExists: true,
+        account: { nick: 'mock-user', memberId: '0' },
+      };
     },
   };
 }

@@ -1,8 +1,8 @@
 /** mtop JSONP 解析 + 搜索结果条目映射（原理与 1688-cli 一致） */
 
 export function parseMtop(text) {
-  const trimmed = String(text).trim();
-  const m = trimmed.match(/^mtopjsonp\w*\(([\s\S]*)\)$/);
+  const trimmed = String(text).trim().replace(/^\/\*\*\/\s*/, '');
+  const m = trimmed.match(/^[A-Za-z_$][\w$]*\(([\s\S]*)\);?$/);
   return JSON.parse(m ? m[1] : trimmed);
 }
 
@@ -70,6 +70,6 @@ export function mapOffer(item) {
 /** 从 mtop 搜索响应文本里取 OFFER.items 并映射 */
 export function offersFromMtopText(text) {
   const json = parseMtop(text);
-  const items = json?.data?.data?.OFFER?.items ?? [];
+  const items = json?.data?.data?.OFFER?.items ?? json?.data?.OFFER?.items ?? [];
   return items.map(mapOffer).filter(Boolean);
 }

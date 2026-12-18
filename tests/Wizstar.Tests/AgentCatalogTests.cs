@@ -107,6 +107,24 @@ public class AgentCatalogTests : IDisposable
             File.Delete(badFile);
         }
     }
+
+    [Fact]
+    public void ApiConfigAgentsYaml_LoadsAllEightRoles()
+    {
+        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var yamlPath = Path.Combine(repoRoot, "src", "Wizstar.Api", "config", "agents.yaml");
+        var catalog = new AgentCatalog(yamlPath, LoggerFactoryHolder.Create<AgentCatalog>());
+
+        var all = catalog.GetAll();
+        Assert.Equal(8, all.Count);
+        foreach (var key in new[] { "commander", "scout", "sourcing", "creative", "publisher", "analyst", "fulfillment", "service" })
+        {
+            var profile = catalog.Find(key);
+            Assert.NotNull(profile);
+            Assert.False(string.IsNullOrWhiteSpace(profile!.DisplayName));
+            Assert.False(string.IsNullOrWhiteSpace(profile.SystemPrompt));
+        }
+    }
 }
 
 public static class LoggerFactoryHolder

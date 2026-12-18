@@ -37,7 +37,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="media_type")]           
+           [SugarColumn(ColumnName="media_type", Length=32)]           
            public string MediaType {get;set;}
 
            /// <summary>
@@ -45,7 +45,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:ai_generated
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="source_type")]           
+           [SugarColumn(ColumnName="source_type", Length=32)]           
            public string SourceType {get;set;}
 
            /// <summary>
@@ -53,7 +53,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="url")]           
+           [SugarColumn(ColumnName="url", Length=512)]           
            public string Url {get;set;}
 
            /// <summary>
@@ -61,7 +61,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="thumbnail_url")]           
+           [SugarColumn(ColumnName="thumbnail_url", Length=512, IsNullable=true)]           
            public string ThumbnailUrl {get;set;}
 
            /// <summary>
@@ -85,7 +85,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="width")]           
+           [SugarColumn(ColumnName="width", IsNullable=true)]           
            public int? Width {get;set;}
 
            /// <summary>
@@ -93,7 +93,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="height")]           
+           [SugarColumn(ColumnName="height", IsNullable=true)]           
            public int? Height {get;set;}
 
            /// <summary>
@@ -101,7 +101,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="duration_sec")]           
+           [SugarColumn(ColumnName="duration_sec", IsNullable=true)]           
            public int? DurationSec {get;set;}
 
            /// <summary>

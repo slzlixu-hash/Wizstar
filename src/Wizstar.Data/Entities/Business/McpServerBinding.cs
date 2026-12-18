@@ -21,7 +21,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>           
-           [SugarColumn(IsPrimaryKey=true,ColumnName="server_id")]
+           [SugarColumn(IsPrimaryKey=true,ColumnName="server_id", Length=64)]
            public string ServerId {get;set;}
 
            /// <summary>
@@ -29,7 +29,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="display_name")]           
+           [SugarColumn(ColumnName="display_name", Length=128)]           
            public string DisplayName {get;set;}
 
            /// <summary>
@@ -37,7 +37,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="description")]           
+           [SugarColumn(ColumnName="description", Length=255, IsNullable=true)]           
            public string Description {get;set;}
 
            /// <summary>
@@ -45,7 +45,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:http
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="transport")]           
+           [SugarColumn(ColumnName="transport", Length=16)]           
            public string Transport {get;set;}
 
            /// <summary>
@@ -53,7 +53,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="endpoint")]           
+           [SugarColumn(ColumnName="endpoint", Length=255, IsNullable=true)]           
            public string Endpoint {get;set;}
 
            /// <summary>
@@ -61,7 +61,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="api_key_cipher")]           
+           [SugarColumn(ColumnName="api_key_cipher", IsNullable=true)]           
            public byte[] ApiKeyCipher {get;set;}
 
            /// <summary>
@@ -69,7 +69,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:read
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="risk_level")]           
+           [SugarColumn(ColumnName="risk_level", Length=16)]           
            public string RiskLevel {get;set;}
 
            /// <summary>
@@ -77,7 +77,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(IsJson=true)]           
+           [SugarColumn(ColumnName="authorized_agents_json", ColumnDataType="json", IsNullable=true)]           
            public string AuthorizedAgentsJson {get;set;} // JSON 文本
 
            /// <summary>
@@ -85,7 +85,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="tools_json")]           
+           [SugarColumn(ColumnName="tools_json", ColumnDataType="longtext", IsNullable=true)]           
            public string ToolsJson {get;set;}
 
            /// <summary>
@@ -101,7 +101,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:pending
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="connection_state")]           
+           [SugarColumn(ColumnName="connection_state", Length=32)]           
            public string ConnectionState {get;set;}
 
            /// <summary>
@@ -109,7 +109,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="last_connected_at")]           
+           [SugarColumn(ColumnName="last_connected_at", IsNullable=true)]           
            public DateTime? LastConnectedAt {get;set;}
 
            /// <summary>
@@ -117,7 +117,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="last_connect_error")]           
+           [SugarColumn(ColumnName="last_connect_error", Length=512, IsNullable=true)]           
            public string LastConnectError {get;set;}
 
            /// <summary>

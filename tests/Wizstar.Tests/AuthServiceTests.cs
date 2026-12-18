@@ -15,6 +15,12 @@ public sealed class InMemoryUserStore : IUserStore
 
     public DateTime? LastTouch { get; private set; }
 
+    public IReadOnlyList<SysUser> ListAll() =>
+        _rows.OrderBy(u => u.Id).ToList();
+
+    public SysUser? FindById(long id) =>
+        _rows.FirstOrDefault(u => u.Id == id);
+
     public SysUser? FindByUsername(string username) =>
         _rows.FirstOrDefault(u => string.Equals(u.Username, username, StringComparison.Ordinal));
 
@@ -28,12 +34,25 @@ public sealed class InMemoryUserStore : IUserStore
         LastTouch = at;
     }
 
-    public void Insert(SysUser user)
+    public long Insert(SysUser user)
     {
         user.Id = _nextId++;
         _rows.Add(user);
         InsertCount++;
+        return user.Id;
     }
+
+    public void Update(SysUser user)
+    {
+        var idx = _rows.FindIndex(u => u.Id == user.Id);
+        if (idx >= 0)
+        {
+            _rows[idx] = user;
+        }
+    }
+
+    public bool Delete(long id) =>
+        _rows.RemoveAll(u => u.Id == id) > 0;
 }
 
 public class PasswordHasherTests

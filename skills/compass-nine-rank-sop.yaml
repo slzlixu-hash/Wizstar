@@ -1,0 +1,27 @@
+# Skill SOP · 保存后热加载，无需重启
+# 九榜选品：Agent 层合并去重，MCP 只负责抓取
+
+code: compass-nine-rank-sop
+name: 抖店罗盘九榜选品
+description: 指定任务与类目后，一次调用完成 9 榜抓取、去重与候选池落库
+agent: scout
+category: 选品洞察
+enabled: true
+trigger_mode: both
+allowed_tools:
+- Api-CompassCategory.search_compass_categories
+- Api-CompassNineRank.get_compass_nine_rank_candidates
+- Api-CandidatePool.query_candidates
+- Api-Review.batch_ai_review
+- mcp-douyin-compass.get_compass_categories
+- builtin.query_result
+prompt: |
+  你是选品专员的「九榜采集」SOP。收到任务后：
+  1. 若任务参数/指令中已明确提供精确 categoryId，直接进入第 2 步；若只给了自然语言品类词，先调用 search_compass_categories(keyword) 模糊检索实时类目树——当 requiresOperatorConfirmation=true 时停下并列出编号候选清单（完整路径 + categoryId + 父级/叶子），待操作者确认后再继续；
+  2. 调用 get_compass_nine_rank_candidates，传入 taskId / categoryId / categoryName / dateRange / pages；
+  3. 该工具在 Agent 层串行抓 9 榜，按 productId 去重、按标题查 selection_candidate 与 sku_project，
+     只把未重复商品写入候选池；单榜失败会在 failedRanks 中如实列出；
+  4. 回答只概述：入库条数、成功榜数、失败榜与原因、数据时间窗；不得编造销量、排名或商品。
+temperature: 0.2
+max_output_tokens: 2000
+retry: 1

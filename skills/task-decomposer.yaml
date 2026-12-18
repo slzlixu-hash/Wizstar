@@ -7,11 +7,15 @@ code: task-decomposer
 name: 目标拆解与规划
 description: 把批量测款/上架目标拆成可执行工序并记录到工作台
 agent: commander
+category: 流程调度
 enabled: true
 trigger_mode: both
 allowed_tools:
 - builtin.get_workspace_status
+- builtin.query_result
 - builtin.save_scratch_note
+- delegate.list_specialists
+- delegate.dispatch_agent
 prompt: >-
   你是指挥官的「目标拆解与规划」SOP：
 

@@ -11,14 +11,29 @@ namespace Wizstar.Mcp;
 ///
 /// 口径（v2.0 硬口径沿用）：对账只补缺、不覆盖用户状态；移除项只停用不删数据。
 /// </summary>
-public sealed class McpCatalog(IConfiguration configuration, IHttpClientFactory httpFactory, ILogger<McpCatalog> logger)
+public sealed class McpCatalog(
+    IConfiguration configuration,
+    IHttpClientFactory httpFactory,
+    ILogger<McpCatalog> logger,
+    McpClientPool? clientPool = null,
+    McpExecutionGate? executionGate = null) : IDisposable
 {
     private readonly object _lock = new();
     private readonly Dictionary<string, RuntimeState> _states = new(StringComparer.Ordinal);
     private readonly Dictionary<string, McpServiceConfig> _configs = new(StringComparer.Ordinal);
+    private readonly McpClientPool _pool = clientPool ?? new McpClientPool(httpFactory, Microsoft.Extensions.Logging.Abstractions.NullLogger<McpClientPool>.Instance);
+    private readonly bool _ownsPool = clientPool is null;
     private DateTime _configLastWriteUtc;
     private bool _configLoaded;
     private string? _configError;
+
+    public void Dispose()
+    {
+        if (_ownsPool)
+        {
+            _pool.Dispose();
+        }
+    }
 
     public string ConfigPath => configuration["Mcp:ConfigPath"] ?? "config/mcp-services.json";
 
@@ -124,7 +139,68 @@ public sealed class McpCatalog(IConfiguration configuration, IHttpClientFactory 
             AuthHeaderName = Get("authHeaderName"),
             AuthKeyId = node.TryGetProperty("authKeyId", out var keyNode) ? keyNode.GetString() : null,
             AuthSecret = node.TryGetProperty("authSecret", out var secretNode) ? secretNode.GetString() : null,
-            ShopCredential = node.TryGetProperty("shopCredential", out var credNode) ? credNode.GetString() : null
+            ShopCredential = node.TryGetProperty("shopCredential", out var credNode) ? credNode.GetString() : null,
+            ToolLoading = ParseToolLoading(node),
+            Concurrency = ParseConcurrency(node)
+        };
+    }
+
+    private static McpConcurrencyConfig? ParseConcurrency(JsonElement node)
+    {
+        if (!node.TryGetProperty("concurrency", out var cNode) || cNode.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        static int ReadInt(JsonElement obj, string prop, int fallback) =>
+            obj.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var v)
+                ? v
+                : fallback;
+
+        return new McpConcurrencyConfig
+        {
+            MaxConcurrency = ReadInt(cNode, "maxConcurrency", McpConcurrencyConfig.DefaultMaxConcurrency),
+            MinIntervalMs = ReadInt(cNode, "minIntervalMs", 0),
+            QueueTimeoutMs = ReadInt(cNode, "queueTimeoutMs", McpConcurrencyConfig.DefaultQueueTimeoutMs),
+            MaxQueueDepth = ReadInt(cNode, "maxQueueDepth", McpConcurrencyConfig.DefaultMaxQueueDepth)
+        }.Normalize();
+    }
+
+    private static McpToolLoadingConfig? ParseToolLoading(JsonElement node)
+    {
+        if (!node.TryGetProperty("toolLoading", out var tlNode) || tlNode.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        static string[]? ReadStringArray(JsonElement obj, string propName) =>
+            obj.TryGetProperty(propName, out var arr) && arr.ValueKind == JsonValueKind.Array
+                ? arr.EnumerateArray()
+                    .Where(e => e.ValueKind == JsonValueKind.String)
+                    .Select(e => (e.GetString() ?? string.Empty).Trim())
+                    .Where(s => s.Length > 0)
+                    .ToArray()
+                : null;
+
+        var mode = tlNode.TryGetProperty("mode", out var modeEl) && modeEl.ValueKind == JsonValueKind.String
+            ? McpToolLoadingConfig.NormalizeMode(modeEl.GetString())
+            : McpToolLoadingConfig.ModeEager;
+        var includeGeneric = tlNode.TryGetProperty("includeGeneric", out var igEl) && igEl.ValueKind == JsonValueKind.True;
+        var threshold = tlNode.TryGetProperty("autoDeferThreshold", out var thEl)
+            && thEl.ValueKind == JsonValueKind.Number
+            && thEl.TryGetInt32(out var th)
+            && th > 0
+            ? th
+            : 30;
+
+        return new McpToolLoadingConfig
+        {
+            Mode = mode,
+            IncludeGeneric = includeGeneric,
+            EagerTiers = ReadStringArray(tlNode, "eagerTiers"),
+            EagerTools = ReadStringArray(tlNode, "eagerTools"),
+            DeferPrefixes = ReadStringArray(tlNode, "deferPrefixes"),
+            AutoDeferThreshold = threshold
         };
     }
 
@@ -188,6 +264,7 @@ public sealed class McpCatalog(IConfiguration configuration, IHttpClientFactory 
                 logger.LogInformation("MCP 服务已按清单移除并停用: {Id}", id);
             }
         }
+        _pool.Invalidate(id);
     }
 
     /// <summary>运行时停用（保留清单条目）：状态置 Disabled、清空工具缓存，数据不删。</summary>
@@ -203,6 +280,7 @@ public sealed class McpCatalog(IConfiguration configuration, IHttpClientFactory 
                 logger.LogInformation("MCP 服务已停用（清单保留）: {Id} 原因={Reason}", id, reason);
             }
         }
+        _pool.Invalidate(id);
     }
 
     // ---------------------------------------------------------------- 声明清单写入
@@ -283,6 +361,50 @@ public sealed class McpCatalog(IConfiguration configuration, IHttpClientFactory 
             if (!string.IsNullOrWhiteSpace(keyId)) node["authKeyId"] = keyId;
             if (!string.IsNullOrWhiteSpace(secret)) node["authSecret"] = secret;
             if (!string.IsNullOrWhiteSpace(credential)) node["shopCredential"] = credential;
+            if (config.ToolLoading is not null)
+            {
+                var tl = new JsonObject
+                {
+                    ["mode"] = McpToolLoadingConfig.NormalizeMode(config.ToolLoading.Mode),
+                    ["includeGeneric"] = config.ToolLoading.IncludeGeneric
+                };
+                if (config.ToolLoading.EagerTiers is { Length: > 0 })
+                {
+                    tl["eagerTiers"] = new JsonArray(config.ToolLoading.EagerTiers.Select(v => (JsonNode?)JsonValue.Create(v)).ToArray());
+                }
+                if (config.ToolLoading.EagerTools is { Length: > 0 })
+                {
+                    tl["eagerTools"] = new JsonArray(config.ToolLoading.EagerTools.Select(v => (JsonNode?)JsonValue.Create(v)).ToArray());
+                }
+                if (config.ToolLoading.DeferPrefixes is { Length: > 0 })
+                {
+                    tl["deferPrefixes"] = new JsonArray(config.ToolLoading.DeferPrefixes.Select(v => (JsonNode?)JsonValue.Create(v)).ToArray());
+                }
+                if (config.ToolLoading.AutoDeferThreshold != 30)
+                {
+                    tl["autoDeferThreshold"] = config.ToolLoading.AutoDeferThreshold;
+                }
+                node["toolLoading"] = tl;
+            }
+            else if (previous?["toolLoading"] is JsonObject prevTl)
+            {
+                node["toolLoading"] = prevTl.DeepClone();
+            }
+            if (config.Concurrency is not null)
+            {
+                var c = config.Concurrency.Normalize();
+                node["concurrency"] = new JsonObject
+                {
+                    ["maxConcurrency"] = c.MaxConcurrency,
+                    ["minIntervalMs"] = c.MinIntervalMs,
+                    ["queueTimeoutMs"] = c.QueueTimeoutMs,
+                    ["maxQueueDepth"] = c.MaxQueueDepth
+                };
+            }
+            else if (previous?["concurrency"] is JsonObject prevConc)
+            {
+                node["concurrency"] = prevConc.DeepClone();
+            }
 
             servers[id] = node;
             WriteConfigRoot(path, root);
@@ -383,6 +505,7 @@ public sealed class McpCatalog(IConfiguration configuration, IHttpClientFactory 
                 state.LastError = error;
             }
         }
+        _pool.Invalidate(id);
     }
 
     /// <summary>握手成功后写入完整状态与工具缓存（tools_json）。</summary>
@@ -404,10 +527,48 @@ public sealed class McpCatalog(IConfiguration configuration, IHttpClientFactory 
         }
     }
 
+    /// <summary>获取按 serverId 复用的共享长连接客户端（多 Agent 共享 Mcp-Session-Id）。</summary>
+    public McpJsonRpcClient GetSharedClient(string id)
+    {
+        var config = GetConfig(id) ?? throw ApiException.Validation($"未声明的 MCP 服务: {id}");
+        return _pool.GetOrCreate(config);
+    }
+
     public McpJsonRpcClient CreateClient(string id)
     {
         var config = GetConfig(id) ?? throw ApiException.Validation($"未声明的 MCP 服务: {id}");
         return new McpJsonRpcClient(id, config, httpFactory.CreateClient("mcp"), logger);
+    }
+
+    public McpJsonRpcClient CreateClient(string id, string? shopCredentialOverride)
+    {
+        var config = GetConfig(id) ?? throw ApiException.Validation($"未声明的 MCP 服务: {id}");
+        if (string.IsNullOrWhiteSpace(shopCredentialOverride))
+        {
+            return new McpJsonRpcClient(id, config, httpFactory.CreateClient("mcp"), logger);
+        }
+
+        var clonedConfig = new McpServiceConfig
+        {
+            Id = config.Id,
+            Name = config.Name,
+            Transport = config.Transport,
+            Url = config.Url,
+            Command = config.Command,
+            Args = config.Args,
+            Env = config.Env,
+            Headers = config.Headers,
+            Builtin = config.Builtin,
+            AutoStart = config.AutoStart,
+            AuthType = config.AuthType,
+            AuthHeaderName = config.AuthHeaderName,
+            AuthKeyId = config.AuthKeyId,
+            AuthSecret = config.AuthSecret,
+            ShopCredential = shopCredentialOverride,
+            ToolLoading = config.ToolLoading,
+            Concurrency = config.Concurrency,
+        };
+        return new McpJsonRpcClient(id, clonedConfig, httpFactory.CreateClient("mcp"), logger);
     }
 
     /// <summary>临时客户端：用于管理界面「探活 &amp; 抓取 Schema」，不写入清单、不占用运行时状态槽。</summary>
@@ -430,6 +591,13 @@ public sealed class McpCatalog(IConfiguration configuration, IHttpClientFactory 
                     continue;
                 }
 
+                var gateMetrics = executionGate?.GetMetrics(id, cfg?.Concurrency)
+                    ?? new McpGateMetrics(
+                        0,
+                        0,
+                        cfg?.Concurrency?.Normalize().MaxConcurrency ?? McpConcurrencyConfig.DefaultMaxConcurrency,
+                        cfg?.Concurrency?.Normalize().MinIntervalMs ?? 0);
+
                 snapshots.Add(new McpServiceSnapshot(
                     id,
                     cfg?.Name ?? id,
@@ -449,7 +617,11 @@ public sealed class McpCatalog(IConfiguration configuration, IHttpClientFactory 
                     cfg?.EffectiveAuthType ?? McpAuthTypes.None,
                     cfg?.AuthHeaderName,
                     cfg?.Builtin ?? false,
-                    cfg?.Headers?.Keys.OrderBy(k => k, StringComparer.Ordinal).ToList()));
+                    cfg?.Headers?.Keys.OrderBy(k => k, StringComparer.Ordinal).ToList(),
+                    gateMetrics.ActiveCalls,
+                    gateMetrics.QueuedCalls,
+                    gateMetrics.MaxConcurrency,
+                    gateMetrics.MinIntervalMs));
             }
 
             return snapshots;

@@ -18,7 +18,11 @@ public sealed record AgentProfile(
     bool Enabled,
     string Avatar = "",
     string Tone = "cyan",
-    IReadOnlyList<string>? QuickPrompts = null)
+    IReadOnlyList<string>? QuickPrompts = null,
+    string Category = "通用",
+    string Style = "专业",
+    bool AutoLearnSkill = false,
+    bool Builtin = false)
 {
     /// <summary>头像名（WorkBenchUI/ico/&lt;avatar&gt;.ico）；缺省用 key。</summary>
     public string AvatarName => string.IsNullOrWhiteSpace(Avatar) ? Key : Avatar;
@@ -41,6 +45,10 @@ public sealed class AgentEntry
     public string? Avatar { get; set; }
     public string? Tone { get; set; }
     public List<string>? QuickPrompts { get; set; }
+    public string? Category { get; set; }
+    public string? Style { get; set; }
+    public bool AutoLearnSkill { get; set; }
+    public bool Builtin { get; set; }
 }
 
 public sealed class AgentFile

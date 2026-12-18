@@ -7,6 +7,7 @@ code: anti-duplicate-listing-sop
 name: 防重复铺货
 description: 上架前检查同款重复、标题与主图重复风险
 agent: publisher
+category: 店铺与上架
 enabled: true
 trigger_mode: chat
 allowed_tools: []

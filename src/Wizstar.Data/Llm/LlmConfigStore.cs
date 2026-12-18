@@ -6,7 +6,11 @@ using Wizstar.Data.Entities.Business;
 namespace Wizstar.Data.Llm;
 
 /// <summary>模型调用的默认参数（来自 appsettings，界面本期不暴露）。</summary>
-public sealed record LlmRuntimeDefaults(double Temperature, int MaxOutputTokens, int TimeoutSeconds);
+public sealed record LlmRuntimeDefaults(
+    double Temperature,
+    int MaxOutputTokens,
+    int TimeoutSeconds,
+    int MaxResultChars = 16000);
 
 /// <summary>
 /// LLM 配置存储：llm_provider（供应商）/ llm_model_definition（支持模型）/ wiz_llm_agent_binding（Agent 分派）。
@@ -26,13 +30,21 @@ public sealed class LlmConfigStore(
 {
     private static readonly (string Code, string Name, string BaseUrl)[] Seeds =
     [
-        ("deepseek", "DeepSeek 深度求索", "https://api.deepseek.com/v1"),
+        ("deepseek", "DeepSeek", "https://api.deepseek.com/v1"),
+        ("qwen", "阿里千问", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+        ("volcengine", "火山引擎", "https://ark.cn-beijing.volces.com/api/v3"),
     ];
 
     private static readonly (string Code, string ModelId, string DisplayName, bool Default)[] SeedModels =
     [
         ("deepseek", "deepseek-chat", "deepseek-chat", true),
         ("deepseek", "deepseek-reasoner", "deepseek-reasoner（R1）", false),
+        ("qwen", "qwen-max", "qwen-max", false),
+        ("qwen", "qwen-plus", "qwen-plus", false),
+        ("qwen", "qwen-vl-max", "qwen-vl-max", false),
+        ("volcengine", "doubao-1.5-pro-32k", "doubao-1.5-pro-32k", false),
+        ("volcengine", "doubao-1.5-vision-pro", "doubao-1.5-vision-pro", false),
+        ("volcengine", "seedance-1.0-pro", "seedance-1.0-pro", false),
     ];
 
     private static readonly (string Agent, string Model, string Provider)[] SeedBindings =
@@ -454,7 +466,8 @@ public sealed class LlmConfigStore(
             string.IsNullOrWhiteSpace(apiKey) ? null : apiKey,
             defaults.Temperature,
             defaults.MaxOutputTokens,
-            defaults.TimeoutSeconds);
+            defaults.TimeoutSeconds,
+            defaults.MaxResultChars);
     }
 
     /// <summary>逐项定位「为什么还不能上真实模型」，供 health / bootstrap / 设置页显示。</summary>

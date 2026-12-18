@@ -101,8 +101,48 @@ namespace Wizstar.Data.Entities.Business
            /// Default:scouted
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="status")]           
+           [SugarColumn(ColumnName="status")]
            public string Status {get;set;}
+
+           /// <summary>
+           /// Desc:任务来源: assigned（指挥官指派）| personal（选品 Agent 自建）
+           /// Default:assigned
+           /// Nullable:True
+           /// </summary>
+           [SugarColumn(ColumnName="task_origin", IsNullable = true, Length = 16)]
+           public string TaskOrigin {get;set;}
+
+           /// <summary>
+           /// Desc:本次任务勾选执行的工序 code 列表 JSON（可拆可合；为空时跑配方全部工序）
+           /// Default:
+           /// Nullable:True
+           /// </summary>
+           [SugarColumn(ColumnName="selected_stages_json", IsNullable = true, Length = 1024)]
+           public string SelectedStagesJson {get;set;}
+
+           /// <summary>
+           /// Desc:派生后续任务时关联的前置任务编号
+           /// Default:
+           /// Nullable:True
+           /// </summary>
+           [SugarColumn(ColumnName="parent_project_no", IsNullable = true, Length = 64)]
+           public string ParentProjectNo {get;set;}
+
+           /// <summary>
+           /// Desc:按选品来源与工序适配的结构化任务参数 JSON（如罗盘 categoryId / 聚水潭筛选项）
+           /// Default:
+           /// Nullable:True
+           /// </summary>
+           [SugarColumn(ColumnName="task_params_json", IsNullable = true, Length = 2000)]
+           public string TaskParamsJson {get;set;}
+
+           /// <summary>
+           /// Desc:本次任务的附加执行说明
+           /// Default:
+           /// Nullable:True
+           /// </summary>
+           [SugarColumn(ColumnName="task_prompt", IsNullable = true, Length = 1000)]
+           public string TaskPrompt {get;set;}
 
            /// <summary>
            /// Desc:最低 1688 采购成本

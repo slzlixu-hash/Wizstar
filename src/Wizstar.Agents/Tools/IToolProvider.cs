@@ -12,7 +12,9 @@ public sealed record ToolDescriptor(
     string Name,
     string Description,
     string? InputSchemaJson,
-    string? DeclaredRisk);
+    string? DeclaredRisk,
+    bool Deferred = false,
+    string? Category = null);
 
 /// <summary>
 /// 一次工具调用的执行上下文。DryRun 由治理层按 write 风险与配置决定。
@@ -33,6 +35,10 @@ public sealed record ToolContext(
 /// </summary>
 public interface IToolProvider
 {
+    /// <summary>工具来源类别：mcp（外部 MCP 服务）/ builtin（内置演示）/ api（Api 层复合工具）。
+    /// 供工具目录按「MCP 服务 vs 其它工具」分区展示，不作为授权/治理依据。</summary>
+    string Kind => "mcp";
+
     /// <summary>当前可见的工具清单。离线服务的工具必须被上层自动剔除（规范：即拔不崩）。</summary>
     IReadOnlyList<ToolDescriptor> ListTools();
 
@@ -42,4 +48,13 @@ public interface IToolProvider
         JsonElement arguments,
         ToolContext context,
         CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// 可选的租户范围解析接口：用于多店铺/多租户共用同一 MCP 时隔离幂等账本与审批键。
+/// 返回值仅允许包含非敏感标识（如 "shop:wx_jjlp"），严禁包含 Secret 或明文凭证。
+/// </summary>
+public interface ITenantScopeResolver
+{
+    string? TryResolveTenantScope(ToolDescriptor tool, JsonElement arguments, ToolContext context);
 }

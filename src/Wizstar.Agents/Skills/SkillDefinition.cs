@@ -15,8 +15,14 @@ public sealed class SkillDefinition
 
     public string? Description { get; set; }
 
-    /// <summary>授权执行 Agent（agents.yaml 的 key）。</summary>
+    /// <summary>授权执行 Agent（agents.yaml 的 key；兼容单 Agent 写法）。</summary>
     public string Agent { get; set; } = string.Empty;
+
+    /// <summary>多 Agent 共享安装清单（支持同时绑定多个专家，或 "*" 全局可用）。</summary>
+    public List<string> Agents { get; set; } = [];
+
+    /// <summary>技能分类（供专家技能目录分组展示，如：选品洞察 / 供应链与核价 / 内容与合规）。</summary>
+    public string? Category { get; set; }
 
     public bool Enabled { get; set; } = true;
 
@@ -73,6 +79,26 @@ public static class SkillRules
 
     public static bool AllowsAuto(string? mode) => TriggerModes(mode).Contains(TriggerAuto);
 
+    /// <summary>判断技能是否适用于指定 Agent（同时兼容单字段 agent 与多字段 agents）。</summary>
+    public static bool AppliesToAgent(SkillDefinition? skill, string? agentKey)
+    {
+        if (skill is null || string.IsNullOrWhiteSpace(agentKey))
+        {
+            return false;
+        }
+
+        var key = agentKey.Trim();
+        if (string.Equals(skill.Agent, key, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(skill.Agent, "*", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return skill.Agents.Any(a =>
+            string.Equals(a, key, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(a, "*", StringComparison.Ordinal));
+    }
+
     public static string NormalizeTriggerMode(string? mode)
     {
         var modes = TriggerModes(mode);
@@ -80,23 +106,43 @@ public static class SkillRules
         return modes[0];
     }
 
-    public static SkillDefinition Normalize(SkillDefinition draft) => new()
+    public static SkillDefinition Normalize(SkillDefinition draft)
     {
-        Code = (draft.Code ?? string.Empty).Trim(),
-        Name = (draft.Name ?? string.Empty).Trim(),
-        Description = string.IsNullOrWhiteSpace(draft.Description) ? null : draft.Description.Trim(),
-        Agent = (draft.Agent ?? string.Empty).Trim(),
-        Enabled = draft.Enabled,
-        TriggerMode = NormalizeTriggerMode(draft.TriggerMode),
-        AllowedTools = (draft.AllowedTools ?? [])
-            .Select(t => (t ?? string.Empty).Trim())
-            .Where(t => t.Length > 0)
-            .Distinct(StringComparer.Ordinal)
-            .ToList(),
-        Prompt = (draft.Prompt ?? string.Empty).Trim(),
-        Temperature = Math.Clamp(draft.Temperature, 0d, 2d),
-        MaxOutputTokens = Math.Clamp(draft.MaxOutputTokens, 128, 32_000),
-        Retry = Math.Clamp(draft.Retry, 0, 5),
-        SourcePath = draft.SourcePath,
-    };
+        var primaryAgent = (draft.Agent ?? string.Empty).Trim();
+        var mergedAgents = (draft.Agents ?? [])
+            .Select(a => (a ?? string.Empty).Trim())
+            .Where(a => a.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (primaryAgent.Length > 0 && !mergedAgents.Contains(primaryAgent, StringComparer.OrdinalIgnoreCase))
+        {
+            mergedAgents.Insert(0, primaryAgent);
+        }
+        else if (primaryAgent.Length == 0 && mergedAgents.Count > 0)
+        {
+            primaryAgent = mergedAgents[0];
+        }
+
+        return new()
+        {
+            Code = (draft.Code ?? string.Empty).Trim(),
+            Name = (draft.Name ?? string.Empty).Trim(),
+            Description = string.IsNullOrWhiteSpace(draft.Description) ? null : draft.Description.Trim(),
+            Agent = primaryAgent,
+            Agents = mergedAgents,
+            Category = string.IsNullOrWhiteSpace(draft.Category) ? null : draft.Category.Trim(),
+            Enabled = draft.Enabled,
+            TriggerMode = NormalizeTriggerMode(draft.TriggerMode),
+            AllowedTools = (draft.AllowedTools ?? [])
+                .Select(t => (t ?? string.Empty).Trim())
+                .Where(t => t.Length > 0)
+                .Distinct(StringComparer.Ordinal)
+                .ToList(),
+            Prompt = (draft.Prompt ?? string.Empty).Trim(),
+            Temperature = Math.Clamp(draft.Temperature, 0d, 2d),
+            MaxOutputTokens = Math.Clamp(draft.MaxOutputTokens, 128, 32_000),
+            Retry = Math.Clamp(draft.Retry, 0, 5),
+            SourcePath = draft.SourcePath,
+        };
+    }
 }

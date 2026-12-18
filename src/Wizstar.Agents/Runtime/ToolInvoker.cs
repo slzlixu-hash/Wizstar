@@ -56,8 +56,13 @@ public sealed class ToolInvoker(
         var mutating = RiskClassifier.IsMutating(risk);
 
         // ① operationId 平台侧注入（模型不参与生成，防止编造）：
-        //    调用方显式传了就保留；否则按「服务 + 工具 + 规范入参 + 当日日期」确定性生成。
+        //    调用方显式传了就保留；否则按「服务 + 工具 +（可选租户/店铺范围）+ 规范入参 + 当日日期」确定性生成。
+        //    若下游工具 schema 声明 additionalProperties=false 且未定义 operationId，仅用于平台侧账本/审批，不向工具透传该未知字段。
+        var tenantScope = tool.Provider is ITenantScopeResolver scopeResolver
+            ? scopeResolver.TryResolveTenantScope(tool.Descriptor, arguments, context)
+            : null;
         var argsForLedger = arguments;
+        var argsForProvider = arguments;
         var explicitOperationId = GetString(arguments, "operationId");
         string operationId;
         if (mutating)
@@ -65,13 +70,15 @@ public sealed class ToolInvoker(
             if (string.IsNullOrWhiteSpace(explicitOperationId))
             {
                 var canonical = StripOperationId(arguments);
-                operationId = OperationId.Generate(tool.Descriptor.ServerId, tool.Descriptor.Name, canonical);
+                operationId = OperationId.Generate(tool.Descriptor.ServerId, tool.Descriptor.Name, canonical, tenantScope);
                 argsForLedger = InjectOperationId(arguments, operationId);
+                argsForProvider = SchemaAcceptsOperationId(ToolSchemaUtil.ParseSchema(tool.Descriptor.InputSchemaJson)) ? argsForLedger : arguments;
             }
             else
             {
                 operationId = explicitOperationId;
                 argsForLedger = arguments;
+                argsForProvider = arguments;
             }
         }
         else
@@ -79,7 +86,9 @@ public sealed class ToolInvoker(
             operationId = explicitOperationId ?? string.Empty;
         }
 
-        var scope = context.Scope(tool.Descriptor);
+        var scope = string.IsNullOrWhiteSpace(tenantScope)
+            ? context.Scope(tool.Descriptor)
+            : $"{context.Scope(tool.Descriptor)}@{tenantScope.Trim()}";
         var argsJson = argsForLedger.GetRawText();
         var argsDigest = OperationId.ArgsDigest(argsJson);
 
@@ -92,7 +101,9 @@ public sealed class ToolInvoker(
                 if (probe.Kind == LedgerProbeKind.Tampered)
                 {
                     logger.LogWarning("幂等冲突: scope={Scope} operationId={OperationId}", scope, operationId);
-                    return EnvelopeJson.Fail(ErrorCodes.IdempotencyConflict, "相同 operationId 但请求参数被篡改，拒绝执行", traceId: context.TraceId);
+                    return EnvelopeJson.Fail(ErrorCodes.IdempotencyConflict,
+                        "相同 operationId 但请求参数被篡改，拒绝执行；如需修改参数，请先确认上一笔状态后再重新发起操作。",
+                        traceId: context.TraceId);
                 }
 
                 if (probe.Kind == LedgerProbeKind.Replayed)
@@ -132,14 +143,16 @@ public sealed class ToolInvoker(
                 if (string.Equals(existing.Status, ApprovalStatus.Approved, StringComparison.Ordinal))
                 {
                     return (await ExecuteWithLedgerAsync(
-                        tool, argsForLedger, context, risk, scope, operationId, argsDigest,
+                        tool, argsForProvider, context, risk, scope, operationId, argsDigest,
                         ApprovalStatus.Approved, stopwatch, cancellationToken).ConfigureAwait(false)).ToJson();
                 }
 
                 if (string.Equals(existing.Status, ApprovalStatus.Rejected, StringComparison.Ordinal))
                 {
                     return EnvelopeJson.Fail(
-                        ErrorCodes.BusinessRejected, $"审批单 {existing.Id} 已被人工拒绝，不执行", traceId: context.TraceId);
+                        ErrorCodes.BusinessRejected,
+                        $"审批单 {existing.Id} 已被人工拒绝，禁止绕过或重复提交同一动作；请向操作者说明原因或调整方案。",
+                        traceId: context.TraceId);
                 }
 
                 return PendingEnvelope(existing.Id, risk, operationId, context);
@@ -151,15 +164,17 @@ public sealed class ToolInvoker(
             var effectiveContext = dryRun ? context with { DryRun = true } : context;
 
             var envelope = mutating
-                ? await ExecuteWithLedgerAsync(tool, argsForLedger, effectiveContext, risk, scope, operationId, argsDigest, null, stopwatch, cancellationToken).ConfigureAwait(false)
-                : await ExecuteProviderAsync(tool, argsForLedger, effectiveContext, cancellationToken).ConfigureAwait(false);
+                ? await ExecuteWithLedgerAsync(tool, argsForProvider, effectiveContext, risk, scope, operationId, argsDigest, null, stopwatch, cancellationToken).ConfigureAwait(false)
+                : await ExecuteProviderAsync(tool, argsForProvider, effectiveContext, cancellationToken).ConfigureAwait(false);
 
             return envelope.ToJson();
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             await ledger.CompleteAsync(scope, operationId, false, null, CancellationToken.None).ConfigureAwait(false);
-            return EnvelopeJson.Fail(ErrorCodes.NetworkError, "工具调用超时或连接中断", retryable: true, traceId: context.TraceId);
+            return EnvelopeJson.Fail(ErrorCodes.NetworkError,
+                $"工具 {tool.Descriptor.ServerId}.{tool.Descriptor.Name} 调用超时或连接中断；若为写操作，重放同一参数将触发账本保护。",
+                retryable: true, traceId: context.TraceId);
         }
         catch (OperationCanceledException)
         {
@@ -292,5 +307,28 @@ public sealed class ToolInvoker(
 
         using var document = JsonDocument.Parse(buffer.ToArray());
         return document.RootElement.Clone();
+    }
+
+    private static bool SchemaAcceptsOperationId(JsonElement schema)
+    {
+        if (schema.ValueKind != JsonValueKind.Object)
+        {
+            return true;
+        }
+
+        if (schema.TryGetProperty("properties", out var props)
+            && props.ValueKind == JsonValueKind.Object
+            && props.TryGetProperty("operationId", out _))
+        {
+            return true;
+        }
+
+        if (schema.TryGetProperty("additionalProperties", out var additional)
+            && additional.ValueKind == JsonValueKind.False)
+        {
+            return false;
+        }
+
+        return true;
     }
 }

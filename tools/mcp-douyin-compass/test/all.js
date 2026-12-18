@@ -9,8 +9,13 @@ const SUITES = [
   ['步骤1 骨架/信封/HMAC', 'smoke.js'],
   ['步骤2 WS 桥接/幂等账本', 'bridge-smoke.js'],
   ['步骤3 MV3 探针契约', 'extension-smoke.js'],
+  ['步骤3b 捕获判定/参数注入守卫', 'capture-guards.test.js'],
+  ['步骤3c MV3 SW WebSocket 生命周期与重连守卫', 'sw-ws-lifecycle.test.js'],
   ['步骤4 解析器/筛选 DSL', 'parser-smoke.js'],
-  ['步骤5 语义工具端到端', 'e2e-smoke.js']
+  ['步骤5 语义工具端到端', 'e2e-smoke.js'],
+  ['步骤5b 类目降级（叶子选不中→上级）', 'downgrade-smoke.js'],
+  ['步骤5c 页面先行定位（ENSURE_PAGE）', 'ensure-page-smoke.js'],
+  ['步骤5d Top200/20页/limit/防重复专项', 'top200-smoke.js']
 ];
 
 let failed = 0;

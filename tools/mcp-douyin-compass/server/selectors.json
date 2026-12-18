@@ -5,6 +5,32 @@
     "compass.jinritemai.com"
   ],
   "note": "规则与选择器的单一数据源。改本文件即可热更新，无需重发 MV3 扩展；探针每次任务前从 GET /selectors.json 拉取。",
+  "pages": {
+    "productRank": {
+      "name": "商品卡-商品榜单",
+      "url": "https://compass.jinritemai.com/shop/chance/merchandise-product-rank",
+      "urlMatch": "/shop/chance/merchandise-product-rank",
+      "readySelectors": [
+        "[role=tab]",
+        ".aurora-tabs-tab-btn",
+        ".ecom-tabs-tab",
+        ".compass-tab"
+      ],
+      "readyTimeoutMs": 15000
+    },
+    "searchAnalysis": {
+      "name": "搜索-搜索词分析",
+      "url": "https://compass.jinritemai.com/shop/search/drainage-terms",
+      "urlMatch": "/shop/search/drainage-terms",
+      "readySelectors": [
+        "table",
+        ".ecom-table",
+        "input[placeholder*='搜索']",
+        "[class*='search']"
+      ],
+      "readyTimeoutMs": 15000
+    }
+  },
   "rankRules": [
     {
       "id": "rank_total",
@@ -19,6 +45,7 @@
         "pay_combo_cnt",
         "product_click_pay_cnt_ratio"
       ],
+      "injectParams": ["industry_id", "category_id", "begin_date", "end_date"],
       "endpoint": "/compass_api/shop/product/product_rank/market_hot_sale"
     },
     {
@@ -32,6 +59,7 @@
         "search_show_ucnt",
         "pay_amt"
       ],
+      "injectParams": ["industry_id", "category_id", "begin_date", "end_date"],
       "endpoint": "/compass_api/shop/mall/product_rank/search"
     },
     {
@@ -47,6 +75,7 @@
         "pay_combo_cnt",
         "live_room_cnt"
       ],
+      "injectParams": ["industry_id", "category_id", "begin_date", "end_date"],
       "endpoint": "/compass_api/shop/product/product_rank/live_product"
     },
     {
@@ -62,6 +91,7 @@
         "click_pay_rate",
         "pay_combo_cnt"
       ],
+      "injectParams": ["industry_id", "category_id", "begin_date", "end_date"],
       "endpoint": "/compass_api/shop/mall/product_rank/product_card_hot_v2"
     },
     {
@@ -77,6 +107,7 @@
         "pay_combo_cnt",
         "author_cnt"
       ],
+      "injectParams": ["industry_id", "category_id", "begin_date", "end_date"],
       "endpoint": "/compass_api/shop/product/product_rank/author_bring_good"
     },
     {
@@ -92,6 +123,7 @@
         "pay_combo_cnt",
         "video_cnt"
       ],
+      "injectParams": ["industry_id", "category_id", "begin_date", "end_date"],
       "endpoint": "/compass_api/shop/product/product_rank/video_bring_good"
     },
     {
@@ -109,8 +141,14 @@
         "data.module_data.realtime_hot_dig.compass_general_table_value.data",
         "data.module_data.product_rank.compass_general_table_value.data"
       ],
-      "metrics": [],
-      "note": "实时榜无二级筛选字段；仅解析 price/title/image_url",
+      "metrics": [
+        "new_pay_amt",
+        "product_click_cnt",
+        "pay_combo_cnt",
+        "product_click_pay_cnt_ratio"
+      ],
+      "injectParams": ["industry_id", "category_id", "begin_date", "end_date"],
+      "note": "实时榜无二级筛选字段（filter-dsl 保持空）；采集侧尝试读取销额/点击/销量/转化及 price/title/image_url。观星树矩阵标注类目/时间不适用，但真机实测注入全参数仍成功（3s），故保留现状不回退。",
       "endpoint": "/compass_api/shop/product/product_rank/realtime_hot_dig"
     },
     {
@@ -132,6 +170,8 @@
         "refund_amt",
         "pay_amt"
       ],
+      "injectParams": ["begin_date", "end_date"],
+      "note": "观星树按榜裁剪矩阵：退款榜不吃行业类目，只注入日期；类目由 SELECT_CATEGORY 点击设置（若保留）",
       "endpoint": "/compass_api/shop/trade/refund_analyse_v2/rank_list",
       "endpointQuery": {
         "rank_type": "3"
@@ -152,12 +192,24 @@
         "refund_amt",
         "pay_amt"
       ],
+      "injectParams": ["begin_date", "end_date"],
+      "note": "观星树按榜裁剪矩阵：退款榜不吃行业类目，只注入日期；类目由 SELECT_CATEGORY 点击设置（若保留）",
       "endpoint": "/compass_api/shop/trade/refund_analyse_v2/rank_list",
       "endpointQuery": {
         "rank_type": "2"
       }
     }
   ],
+  "productRankDateRange": {
+    "url": "https://compass.jinritemai.com/compass_api/config_center/data_range_v2",
+    "query": {
+      "data_type": "multi_product_rank",
+      "path": "/shop/chance/product-rank"
+    },
+    "responsePath": "data.data_range_map",
+    "defaultDateType": "21",
+    "note": "商品榜单可用日期窗口；date_type 默认 21（近7天），接口要求 begin_date/end_date 为 YYYY/MM/DD HH:mm:ss"
+  },
   "searchAnalysis": {
     "dateRange": {
       "url": "https://compass.jinritemai.com/compass_api/config_center/data_range_v2",
@@ -169,7 +221,11 @@
       "note": "取 data_range_map[dateType].max_date（Unix 秒），按 UTC+8 折算；23→30 天，其它→7 天"
     },
     "wordRank": {
+      "id": "search_word_rank",
       "url": "https://compass.jinritemai.com/compass_api/shop/mall/search_analysis/industry_words/compass_rank_v3",
+      "match": {
+        "url": "https://compass.jinritemai.com/compass_api/shop/mall/search_analysis/industry_words/compass_rank_v3"
+      },
       "method": "GET",
       "pageSize": 10,
       "responsePath": "data.module_data.info_list.compass_general_table_value.data",
@@ -195,7 +251,11 @@
       }
     },
     "wordProducts": {
+      "id": "search_word_products",
       "url": "https://compass.jinritemai.com/compass_api/shop/mall/search_analysis/word/industry_detail_list_v2",
+      "match": {
+        "url": "https://compass.jinritemai.com/compass_api/shop/mall/search_analysis/word/industry_detail_list_v2"
+      },
       "method": "GET",
       "pageSize": 20,
       "responsePath": "data.module_data.info_list.compass_general_table_value.data",
@@ -215,8 +275,20 @@
   },
   "category": {
     "urlContains": "/compass_api/config_center/category/cate_list",
+    "query": { "level": "4", "scene": "9", "default_cate_to_level": "2" },
     "responsePath": "data.cate_list",
-    "note": "按 type=CATEGORY_DATA 单独分流，绝不写入其它 storage 键（修原版 storage.category 被覆盖的 Bug）"
+    "note": "按 type=CATEGORY_DATA 单独分流，绝不写入其它 storage 键（修原版 storage.category 被覆盖的 Bug）。query 为实测可直接请求成功的最小参数集（无参返回 100003）"
+  },
+  "categoryCascader": {
+    "rootSelector": ".aurora-cascader",
+    "triggerSelector": ".aurora-select-content",
+    "menuSelector": ".aurora-cascader-menu",
+    "itemSelector": ".aurora-cascader-menu-item",
+    "valueSelector": ".aurora-select-content-value",
+    "clearSelector": ".aurora-select-clear, .aurora-cascader-clear, .aurora-cascader-picker-clear, [class*='cascader-clear'], [class*='select-clear']",
+    "pathKeySplit": "__RC_CASCADER_SPLIT__",
+    "levels": 4,
+    "note": "行业类目级联选择器。每项 data-path-key 以该级 cate_id 结尾；UI 驱动须用 mousedown→mouseup→click 完整序列（仅 click 不触发 onChange）。改选择器无需重发扩展。"
   },
   "dom": {
     "excludeContainers": [
@@ -237,7 +309,12 @@
     "tableHeader": "thead th, thead td, tr:first-child th, tr:first-child td",
     "tableRow": "tbody tr",
     "priceText": "[class*=\"price\"], .price, .gx-cloud__gold",
-    "note": "DOM 仅用于补全真实价格（区间价拆 min/suggested）与翻页读数；主体数据一律来自 API 响应体"
+    "searchAnalysis": {
+      "searchInput": "input[placeholder*='搜索'], .aurora-input input, .ecom-input input, input[type='search']",
+      "searchButton": "button[type='submit'], .aurora-input-search-button, .ecom-input-search-button, [class*='search'] button",
+      "detailTriggers": "a, button, [role='button'], [class*='detail'], [class*='product']"
+    },
+    "note": "DOM 仅用于补全 title/imageUrl/真实价格（区间价拆 min/suggested）与翻页读数；主体指标一律来自 API 响应体"
   },
   "intercept": {
     "queryParams": [

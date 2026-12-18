@@ -184,16 +184,30 @@ public sealed class AuthTokenService
 /// <summary>账号存储抽象：生产走 MySQL，测试可注入内存实现。</summary>
 public interface IUserStore
 {
+    IReadOnlyList<SysUser> ListAll();
+
+    SysUser? FindById(long id);
+
     SysUser? FindByUsername(string username);
 
     void TouchLogin(long userId, DateTime at);
 
-    void Insert(SysUser user);
+    long Insert(SysUser user);
+
+    void Update(SysUser user);
+
+    bool Delete(long id);
 }
 
 /// <summary>sys_user 表的 SqlSugar 实现。</summary>
 public sealed class SqlUserStore(ISqlSugarClient db) : IUserStore
 {
+    public IReadOnlyList<SysUser> ListAll() =>
+        db.Queryable<SysUser>().OrderBy(u => u.Id).ToList();
+
+    public SysUser? FindById(long id) =>
+        db.Queryable<SysUser>().First(u => u.Id == id);
+
     public SysUser? FindByUsername(string username) =>
         db.Queryable<SysUser>().First(u => u.Username == username);
 
@@ -203,8 +217,21 @@ public sealed class SqlUserStore(ISqlSugarClient db) : IUserStore
             .Where(u => u.Id == userId)
             .ExecuteCommand();
 
-    public void Insert(SysUser user) =>
-        db.Insertable(user).ExecuteCommand();
+    public long Insert(SysUser user)
+    {
+        var id = db.Insertable(user).ExecuteReturnBigIdentity();
+        user.Id = id;
+        return id;
+    }
+
+    public void Update(SysUser user) =>
+        db.Updateable(user)
+            .UpdateColumns(u => new { u.DisplayName, u.Role, u.IsActive, u.PasswordHash, u.Avatar })
+            .Where(u => u.Id == user.Id)
+            .ExecuteCommand();
+
+    public bool Delete(long id) =>
+        db.Deleteable<SysUser>().Where(u => u.Id == id).ExecuteCommand() > 0;
 }
 
 /// <summary>

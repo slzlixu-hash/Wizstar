@@ -19,15 +19,104 @@
   const ui = WB.ui;
   const pages = (WB.pages = WB.pages || {});
 
-  const PANELS = [
-    { id: 'workbench', label: '运行台', icon: 'home' },
-    { id: 'chat', label: 'Chat', icon: 'inbox' },
-    { id: 'pipelines', label: '工作流管理', icon: 'layers' },
+  /* Agent 操作界面：commander.html 默认指挥官；agent-ops.html?agent=scout 复用同一套界面。
+     内嵌到主窗口时由 agent-ops-page.js 置位（不再渲染内部全局左轨 / 窗口控制）。 */
+  const EMBEDDED = !!window.__WB_AGENT_EMBEDDED__;
+  // 切换 Agent 会重新执行本模块：旧实例的异步 loadAll 回调不得再改新页面的 DOM
+  const EPOCH = (window.__WB_COMMANDER_EPOCH__ = (Number(window.__WB_COMMANDER_EPOCH__) || 0) + 1);
+  function isCurrent() {
+    return window.__WB_COMMANDER_EPOCH__ === EPOCH;
+  }
+
+  const AGENT_KEY = String(window.__WB_AGENT_KEY__ || 'commander').trim().toLowerCase() || 'commander';
+  const IS_COMMANDER = AGENT_KEY === 'commander';
+  // 选品 Agent 运行台专用布局：右栏任务列表 + 左栏候选池商品列表（其余 Agent 保持原样）
+  const IS_SCOUT = AGENT_KEY === 'scout';
+  const AGENT_BASE = '/api/agents/' + AGENT_KEY;
+  const AGENT_FALLBACK = {
+    commander: {
+      name: '指挥官', en: 'COMMANDER', initial: '指', avatar: 'commander',
+      desc: '团队调度与流水线推进：拆解目标、分派工序、跟踪进度',
+    },
+    scout: {
+      name: '选品专家', en: 'SCOUT', initial: '选', avatar: 'scout',
+      desc: '从罗盘榜单与搜索词里找机会款，产出可立项的选品建议',
+    },
+    sourcing: {
+      name: '供应链专家', en: 'SOURCING', initial: '供', avatar: 'sourcing',
+      desc: '1688 以图搜同款、比价、供应商筛选与资质核验',
+    },
+    creative: {
+      name: '内容创作', en: 'CREATIVE', initial: '内', avatar: 'creative',
+      desc: '主图卖点、详情文案与短视频脚本，基于真实商品信息产出',
+    },
+    publisher: {
+      name: '上架专家', en: 'PUBLISHER', initial: '上', avatar: 'publisher',
+      desc: '店铺草稿、类目属性映射与正式上架（写操作需人工审批）',
+    },
+    analyst: {
+      name: '数据分析师', en: 'ANALYST', initial: '数', avatar: 'analyst',
+      desc: '经营指标、流程效率与异常归因，口径先讲清再给结论',
+    },
+  };
+
+  function agentFallback() {
+    return AGENT_FALLBACK[AGENT_KEY] || {
+      name: AGENT_KEY, en: AGENT_KEY.toUpperCase(), initial: AGENT_KEY.slice(0, 1).toUpperCase() || 'A',
+      avatar: AGENT_KEY, desc: 'Agent 操作 · 任务推进 · 协同指令',
+    };
+  }
+
+  function agentDisplayName() {
+    return (state.profile && (state.profile.displayName || state.profile.name)) || agentFallback().name;
+  }
+
+  function agentEnglishName() {
+    return String((state.profile && state.profile.name) || agentFallback().en || AGENT_KEY).toUpperCase();
+  }
+
+  function agentDescription() {
+    return (state.profile && state.profile.description) || agentFallback().desc;
+  }
+
+  function agentAvatarName() {
+    return (state.profile && state.profile.avatar) || agentFallback().avatar || AGENT_KEY;
+  }
+
+  function agentInitial() {
+    return agentDisplayName().slice(0, 1) || agentFallback().initial;
+  }
+
+  /* 草稿顶部页签：工作台 / chat / 记忆体 / 技能 / 工具 / 配置。
+     id 保持与 mainHtml() 的 state.panel 一致，事件仍走 [data-cmd-panel] 委托。 */
+  const TOP_TABS = [
+    { id: 'workbench', label: '工作台', icon: 'grid' },
+    { id: 'chat', label: 'chat', icon: 'inbox' },
     { id: 'memory', label: '记忆体', icon: 'database' },
-    { id: 'skills', label: 'Skill 技能', icon: 'zap' },
-    { id: 'mcp', label: 'MCP 工具', icon: 'plugin' },
+    { id: 'skills', label: '技能', icon: 'zap' },
+    { id: 'mcp', label: '工具', icon: 'plugin' },
+    { id: 'config', label: '配置', icon: 'settings' },
+  ];
+
+  /* 不常用面板收进右上角 ☰ 菜单，避免把顶栏页签塞满。 */
+  const MENU_PANELS = [
+    { id: 'pipelines', label: '工作流管理', icon: 'layers' },
     { id: 'logs', label: '轨迹日志', icon: 'terminal' },
   ];
+
+  /* 草稿左侧全局图标轨道：与主窗口侧栏同一套文案与图标。 */
+  const GLOBAL_NAV = [
+    { id: 'dashboard', label: '首页', icon: 'home' },
+    { id: 'products', label: '商品', icon: 'box' },
+    { id: 'orders', label: '订单', icon: 'clipboard' },
+    { id: 'shops', label: '店铺', icon: 'shop' },
+    { id: 'agents', label: 'Agent', icon: 'robot' },
+    { id: 'mcp', label: 'MCP', icon: 'plugin' },
+    { id: 'settings', label: '设置', icon: 'settings' },
+  ];
+
+  /* Agent 选择器的候选项（与真实 Agent key 一致，切换时重载操作窗）。 */
+  const AGENT_CHOICES = Object.keys(AGENT_FALLBACK).map((key) => ({ key, name: AGENT_FALLBACK[key].name }));
 
   const STATUS_FILTERS = [
     { value: 'all', label: '全部' },
@@ -38,6 +127,7 @@
     { value: 'cancelled', label: '已终止' },
     { value: 'archived', label: '已归档' },
     { value: 'idle', label: '待推进' },
+    { value: 'personal', label: '个人任务（不走工作流）' },
   ];
 
   const DOCK_CHIPS = [
@@ -59,6 +149,34 @@
     approvals: [],
     model: null,
     filters: { keyword: '', range: '7d', pipeline: 'all', status: 'all' },
+    // 选品 Agent 运行台（仅 IS_SCOUT 使用）
+    scout: {
+      taskOrigin: 'assigned',      // assigned | personal（任务列表 tab）
+      taskRange: 'all',            // all | today | 7d（发起时间筛选）
+      activeTaskId: null,          // 当前选中的任务编号（null = 默认全部；点行 → 筛选该任务）
+      candidates: [],              // 当前筛选条件下的候选池商品
+      candidatesLoaded: false,
+      candFilters: {               // 候选池列表头部筛选条件（默认全部）
+        q: '', status: 'all', task: 'all', source: 'all', rank: 'all',
+        priceMin: '', priceMax: '', rankMin: '', rankMax: '', hitMin: '',
+        salesMin: '', clicksMin: '', ordersMin: '', rateMin: '',
+        timeRange: 'all', sortBy: 'rank', sortDir: 'asc',
+      },
+      cats: [],                    // 抖店罗盘类目（历史扁平，保留兼容）
+      catTree: [],                 // 抖店罗盘类目树（多级，供级联选择器）
+      catsLoaded: false,
+      selectionType: 'douyin',     // douyin | jst | url（个人任务选品类型）
+      selectedCatId: '',
+      selectedCatName: '',
+      // 类目降级事实（九榜抓取返回 categoryFallback 时设置）：
+      // 所选叶子在罗盘页面级联里选不中，实际按上级类目采集 → 界面上必须常驻明示。
+      categoryFallback: null,
+      fetching: false,
+      // 草稿分页：候选池每页 8 条、右侧任务卡片每页 4 条；任务面板可折叠
+      candPage: 1,
+      dockPage: 1,
+      dockCollapsed: false,
+    },
     chat: [],
     busy: false,
     dockExtra: [],
@@ -118,7 +236,7 @@
     skillDraft: null,
     skillTab: 'visual',
     skillSearch: '',
-    skillAgentKey: 'commander',
+    skillAgentKey: AGENT_KEY,
     skillExpandedServers: [],
     skillYaml: '',
     skillYamlError: null,
@@ -232,6 +350,10 @@
       return { key: 'archived', label: '已归档', tone: 'slate', dot: 'offline', index, total };
     }
     if (status === 'cancelled') return { key: 'cancelled', label: '已终止', tone: 'rose', dot: 'offline', index, total };
+    // 个人任务不挂工作流：没有工序进度，状态自己一档，不混进「待推进/进行中」。
+    if (String(task.taskOrigin || '') === 'personal') {
+      return { key: 'personal', label: '个人任务 · 直采', tone: 'cyan', dot: 'busy', index, total };
+    }
     if (status === 'paused') return { key: 'paused', label: '已暂停', tone: 'amber', dot: 'amber', index, total };
     if (status === 'completed' && (total === 0 || index >= total)) {
       return { key: 'done', label: '已完成', tone: 'green', dot: 'online', index, total };
@@ -248,6 +370,28 @@
     return `${st.label} (${st.index}/${st.total})`;
   }
 
+  /** 非指挥官操作台只显示「当前工序指派给本 Agent」的任务。
+      兼容配方里的旧角色名：douyin / jushuitan 把选品节点写成 selection。 */
+  const STAGE_AGENT_ALIASES = {
+    scout: ['scout', 'selection'],
+    sourcing: ['sourcing'],
+    creative: ['creative', 'content'],
+    publisher: ['publisher'],
+    analyst: ['analyst'],
+  };
+
+  function taskBelongsToAgent(task) {
+    if (IS_COMMANDER) return true;
+    // 个人任务由选品 Agent 自建、不挂工作流，没有工序可判断归属。
+    if (String(task.taskOrigin || '') === 'personal') return IS_SCOUT;
+    const recipe = (state.pipelines || []).find((p) => String(p.pipelineId) === String(task.pipelineId));
+    const stage = recipe && (recipe.stages || []).find((s) => s.code === task.currentStage);
+    if (!stage) return false;
+    const stageAgent = String(stage.agent || '').toLowerCase();
+    const aliases = STAGE_AGENT_ALIASES[AGENT_KEY] || [AGENT_KEY];
+    return aliases.indexOf(stageAgent) !== -1;
+  }
+
   /* ------------------------------ 过滤 ------------------------------ */
 
   function filteredTasks() {
@@ -257,6 +401,7 @@
     const kw = f.keyword.trim().toLowerCase();
 
     return state.tasks.filter((t) => {
+      if (!taskBelongsToAgent(t)) return false;
       if (windowMs && f.status !== 'archived') {
         const at = t.updatedAt ? new Date(t.updatedAt).getTime() : 0;
         if (!at || now - at > windowMs) return false;
@@ -306,7 +451,7 @@
   function modelLabel() {
     const llm = llmSnapshot();
     const app = (WB.data && WB.data.app) || {};
-    const model = effectiveAgentModel('commander') || llm.defaultModel || app.globalModel || '';
+    const model = effectiveAgentModel(AGENT_KEY) || llm.defaultModel || app.globalModel || '';
     const meta = (llm.models || []).find((m) => m.modelId === model);
     const mode = String(llm.chatMode || (WB.data && WB.data.chatMode) || '').toLowerCase();
     let text = model || '未配置模型';
@@ -322,10 +467,10 @@
   }
 
   function modelMenuHtml() {
-    const current = effectiveAgentModel('commander');
+    const current = effectiveAgentModel(AGENT_KEY);
     const models = enabledModelOptions();
     return `<div class="cmd-model-menu" data-cmd-model-menu hidden>
-      <div class="cmd-model-menu-head">切换指挥官当前模型</div>
+      <div class="cmd-model-menu-head">切换${esc(agentDisplayName())}当前模型</div>
       ${
         models.length
           ? models
@@ -346,39 +491,90 @@
     </div>`;
   }
 
+  /** 关闭顶栏所有浮层（Agent 选择器 / ☰ 菜单 / 模型菜单）。 */
+  function closeTopMenus() {
+    document.querySelectorAll('[data-cmd-agent-menu]').forEach((m) => { m.hidden = true; });
+    document.querySelectorAll('[data-cmd-menu-pop]').forEach((m) => { m.hidden = true; });
+    document.querySelectorAll('[data-cmd-agent-toggle], [data-cmd-menu-toggle]').forEach((b) => {
+      b.setAttribute('aria-expanded', 'false');
+    });
+  }
+
+  /** ☰ 菜单：不常用面板 + 进行中任务 + 返回主界面 + 窗口控制。 */
+  function topMenuHtml() {
+    const batches = activeTasks();
+    return `<div class="cmd-top-menu-pop" data-cmd-menu-pop hidden>
+      <div class="cmd-menu-head">功能</div>
+      ${MENU_PANELS.map((p) => `<button type="button" class="cmd-menu-item${state.panel === p.id ? ' is-on' : ''}" data-cmd-panel="${p.id}">
+        ${ui.icon(p.icon, 14)}<span>${esc(p.label)}</span>
+      </button>`).join('')}
+      ${
+        batches.length
+          ? `<div class="cmd-menu-sep"></div><div class="cmd-menu-head">进行中任务</div>
+             ${batches.map((t) => `<button type="button" class="cmd-menu-item" data-cmd-batch="${esc(t.id)}">
+               ${ui.icon('target', 13)}<span>${esc(t.name)}</span>
+             </button>`).join('')}`
+          : ''
+      }
+      <div class="cmd-menu-sep"></div>
+      <button type="button" class="cmd-menu-item" data-cmd-back>${ui.icon('home', 14)}<span>${EMBEDDED ? '返回 Agent 名册' : '返回主界面'}</span></button>
+      ${
+        EMBEDDED
+          ? ''
+          : `<div class="cmd-menu-sep"></div>
+      <button type="button" class="cmd-menu-item" data-cmd-win="minimize">${ui.icon('minus', 13)}<span>最小化</span></button>
+      <button type="button" class="cmd-menu-item" data-cmd-win="maximize">${ui.icon('maximize', 13)}<span>最大化 / 还原</span></button>
+      <button type="button" class="cmd-menu-item is-danger" data-cmd-win="close">${ui.icon('close', 13)}<span>关闭窗口</span></button>`
+      }
+    </div>`;
+  }
+
+  /** 草稿顶栏：左 Agent 选择器 + 中间页签 + 右侧「当前模型」与 ☰ 菜单。 */
   function topHtml() {
     const model = modelLabel();
-    return `<div class="cmd-top">
-      <button type="button" class="cmd-back" data-cmd-back>${ui.icon('chevron-left', 15)}<span>返回名册</span></button>
-      <span class="cmd-crumb">Agent 名册 / 指挥官</span>
-      <span class="cmd-avatar">${ui.avatar({ id: 'commander', name: '指挥官', avatar: '../ico/commander.ico', photo: true, initial: '指' }, 'lg')}</span>
-      <div class="cmd-ident">
-        <div class="cmd-name">指挥官 <em>COMMANDER</em> ${ui.badge('运行中', { tone: 'green', dot: true })}</div>
-        <div class="cmd-sub">团队调度与流水线推进：拆解目标、分派工序、跟踪进度</div>
+    return `<header class="cmd-top">
+      <div class="cmd-agent-picker" data-cmd-agent-picker>
+        <button type="button" class="cmd-agent-btn" data-cmd-agent-toggle aria-haspopup="menu" aria-expanded="false">
+          <span class="cmd-agent-avatar">${ui.icon('robot', 15)}</span>
+          <b>${esc(agentDisplayName())}</b>
+          ${ui.icon('chevron-down', 12)}
+        </button>
+        <div class="cmd-agent-menu" data-cmd-agent-menu hidden>
+          <div class="cmd-menu-head">切换 Agent</div>
+          ${AGENT_CHOICES.map((a) => `<button type="button" class="cmd-agent-item${a.key === AGENT_KEY ? ' is-on' : ''}" data-cmd-agent-pick="${esc(a.key)}">
+            ${ui.icon('robot', 14)}<span>${esc(a.name)}</span>${a.key === AGENT_KEY ? ui.icon('check', 13) : ''}
+          </button>`).join('')}
+        </div>
       </div>
-      <div class="cmd-model">
-        <span class="cmd-model-label">当前模型</span>
-        <b class="cmd-model-name">${esc(model.text)}</b>
-        <i class="status-dot ${model.online ? 'online' : 'offline'}"></i>
-        <div class="cmd-model-picker" data-cmd-model-picker>
-          <button type="button" class="btn btn-ghost btn-sm cmd-model-btn" data-cmd-model-toggle title="选择当前 Agent 使用的模型">
-            ${ui.icon('cpu', 13)}<span>模型选择</span>${ui.icon('chevron-down', 12)}
+      <nav class="cmd-tabs">
+        ${TOP_TABS.map((t) => `<button type="button" class="cmd-tab${state.panel === t.id ? ' is-on' : ''}" data-cmd-panel="${t.id}">
+          ${ui.icon(t.icon, 14)}<span>${esc(t.label)}</span>
+        </button>`).join('')}
+      </nav>
+      <div class="cmd-top-right">
+        <div class="cmd-model" data-cmd-model-picker>
+          <button type="button" class="cmd-model-current" data-cmd-model-toggle title="点击切换当前模型">
+            <span class="cmd-model-caption">当前模型</span>
+            <b>${esc(model.text)}</b>
+            <i class="status-dot ${model.online ? 'online' : 'offline'}"></i>
+            ${ui.icon('chevron-down', 12)}
           </button>
           ${modelMenuHtml()}
         </div>
+        <div class="cmd-top-menu" data-cmd-top-menu>
+          <button type="button" class="cmd-top-menu-btn" data-cmd-menu-toggle aria-haspopup="menu" aria-expanded="false" title="更多">${ui.icon('list', 16)}</button>
+          ${topMenuHtml()}
+        </div>
       </div>
-      <div class="cmd-wins">
-        <button type="button" class="cmd-win" data-cmd-win="minimize" title="最小化" aria-label="最小化">${ui.icon('minus', 13)}</button>
-        <button type="button" class="cmd-win" data-cmd-win="maximize" title="最大化" aria-label="最大化">${ui.icon('maximize', 13)}</button>
-        <button type="button" class="cmd-win is-close" data-cmd-win="close" title="关闭" aria-label="关闭">${ui.icon('close', 13)}</button>
-      </div>
-    </div>`;
+    </header>`;
   }
 
   /* ------------------------------ 渲染：左轨 ------------------------------ */
 
   function railCount(id) {
-    if (id === 'workbench') return state.tasks.filter((t) => taskState(t).key !== 'archived').length;
+    if (id === 'workbench') {
+      return state.tasks.filter((t) => taskState(t).key !== 'archived' && taskBelongsToAgent(t)).length;
+    }
     if (id === 'pipelines') return state.pipelines.length;
     if (id === 'memory') return state.memory ? (state.memory.memories || []).length + (state.memory.knowledge || []).length : 0;
     if (id === 'skills') {
@@ -391,37 +587,25 @@
 
   function activeTasks() {
     return state.tasks
-      .filter((t) => ['active', 'waiting', 'idle', 'paused'].includes(taskState(t).key))
+      .filter((t) => taskBelongsToAgent(t) && ['active', 'waiting', 'idle', 'paused'].includes(taskState(t).key))
       .slice(0, 5);
   }
 
+  /** 草稿左栏：与主窗口一致的全局图标轨道（图标在上、文字在下）。
+      点击后让主窗口跳到对应页面，操作窗本身不销毁，随时可切回。 */
   function railHtml() {
-    const batches = state.panel === 'workbench' ? activeTasks() : [];
-    return `<aside class="cmd-rail">${PANELS.map((p) => {
-      const count = railCount(p.id);
-      return `<button type="button" class="cmd-rail-item${state.panel === p.id ? ' is-on' : ''}" data-cmd-panel="${p.id}">
-        ${ui.icon(p.icon, 15)}<span>${esc(p.label)}${p.id === 'workbench' ? ' (Active)' : ''}</span>
-        ${count !== '' ? `<em class="cmd-rail-count">${esc(String(count))}</em>` : ''}
-      </button>`;
-    }).join('')}
-      ${
-        batches.length
-          ? `<div class="cmd-batches">
-              <div class="cmd-batches-title">进行中任务切换<span class="cmd-batches-sub">Active Tasks</span></div>
-              ${batches
-                .map((t) => {
-                  const st = taskState(t);
-                  const on = state.view === 'task' && state.detailTask && state.detailTask.id === t.id;
-                  return `<button type="button" class="cmd-batch${on ? ' is-on' : ''}" data-cmd-batch="${esc(t.id)}">
-                    <span class="cmd-batch-name">${esc(t.name)}</span>
-                    <span class="cmd-batch-meta">${ui.badge(progressText(t), { tone: st.tone, dot: true })}</span>
-                  </button>`;
-                })
-                .join('')}
-            </div>`
-          : ''
-      }
-      <div class="cmd-rail-user">${ui.userMenu(state.user)}</div>
+    // 内嵌到主窗口时左侧已有主窗口那套全局图标轨道，这里不再重复渲染
+    if (EMBEDDED) return '';
+    return `<aside class="cmd-rail cmd-global-rail">
+      <div class="cmd-global-brand">
+        <span class="cmd-global-logo"><img src="assets/app-icon.png" alt="智多星" draggable="false" /></span>
+      </div>
+      <nav class="cmd-global-nav">
+        ${GLOBAL_NAV.map((n) => `<button type="button" class="cmd-global-item${n.id === 'agents' ? ' is-on' : ''}" data-global-nav="${n.id}" title="前往${esc(n.label)}">
+          ${ui.icon(n.icon, 19)}<span>${esc(n.label)}</span>
+        </button>`).join('')}
+      </nav>
+      <div class="cmd-global-foot">${ui.userMenu(state.user)}</div>
     </aside>`;
   }
 
@@ -430,6 +614,7 @@
   function taskRowHtml(task) {
     const st = taskState(task);
     const id = esc(task.id);
+    const isPersonal = String(task.taskOrigin || '') === 'personal';
     const actions = [`<button type="button" class="cmd-link" data-cmd-detail="${id}">详情</button>`];
     if (st.key === 'archived') {
       actions.push(`<button type="button" class="cmd-link" data-cmd-row-retro="${id}">复盘</button>`);
@@ -437,6 +622,9 @@
     } else if (st.key === 'done' || st.key === 'cancelled') {
       actions.push(`<button type="button" class="cmd-link" data-cmd-row-retro="${id}">复盘</button>`);
       actions.push(`<button type="button" class="cmd-link" data-cmd-row-archive="${id}">归档</button>`);
+    } else if (isPersonal) {
+      // 个人任务没有工序：不提供暂停/继续，只能终止整个任务单。
+      actions.push(`<button type="button" class="cmd-link is-danger" data-cmd-row-cancel="${id}">终止</button>`);
     } else if (st.key === 'paused') {
       actions.push(`<button type="button" class="cmd-link" data-cmd-row-resume="${id}">继续</button>`);
       actions.push(`<button type="button" class="cmd-link is-danger" data-cmd-row-cancel="${id}">终止</button>`);
@@ -450,11 +638,236 @@
         <div class="cmd-task-name">${esc(task.name)}</div>
         <div class="cmd-task-id mono">${id}</div>
       </td>
-      <td>${esc(task.pipelineName || '未匹配配方')}</td>
+      <td>${isPersonal ? '<span class="dim">个人任务（不走工作流）</span>' : esc(task.pipelineName || '未匹配配方')}</td>
       <td class="mono">${esc(fmtTime(task.updatedAt, true))}</td>
       <td>${ui.badge(progressText(task), { tone: st.tone, dot: true })}</td>
       <td><div class="cmd-actions">${actions.join('')}</div></td>
     </tr>`;
+  }
+
+  /* ------------------------------ 选品 Agent：候选池商品列表（左栏主区） ------------------------------ */
+
+  const SCOUT_TASK_STATE = {
+    running: { key: 'running', label: '进行中', tone: 'cyan' },
+    done: { key: 'done', label: '完成', tone: 'green' },
+    error: { key: 'error', label: '异常', tone: 'rose' },
+    personal: { key: 'personal', label: '直采中', tone: 'blue' },
+  };
+
+  /** scout 三态：进行中 / 完成 / 异常（与全局 taskState 的 7 态不同，仅供 scout 列表用）。 */
+  function scoutTaskState(task) {
+    const status = String(task.stageStatus || '').toLowerCase();
+    const raw = String(task.rawStatus || '').toLowerCase();
+    if (status === 'failed' || status === 'cancelled' || raw === 'error' || raw === 'cancelled') return SCOUT_TASK_STATE.error;
+    if (status === 'completed' || raw === 'published' || raw === 'done') return SCOUT_TASK_STATE.done;
+    // 个人任务不挂工作流，没有「完成」工序概念：它是长期可复用的采集容器。
+    if (String(task.taskOrigin || '') === 'personal') return SCOUT_TASK_STATE.personal;
+    return SCOUT_TASK_STATE.running;
+  }
+
+  /** 草稿风分页：« ‹ 1 2 3 › »（纯前端切片，不改变后端查询）。 */
+  function pagerHtml(page, total, attr) {
+    const mk = (p, label, opts = {}) => `<button type="button" class="cmd-pager-btn${opts.on ? ' is-on' : ''}${opts.arrow ? ' is-arrow' : ''}"${
+      opts.disabled || !p ? ' disabled' : ` ${attr}="${p}"`
+    }>${label}</button>`;
+    const start = Math.max(1, Math.min(page - 2, total - 4));
+    const end = Math.min(total, start + 4);
+    let nums = '';
+    for (let p = start; p <= end; p++) nums += mk(p, String(p), { on: p === page });
+    return `<div class="cmd-pager">
+      ${mk(1, '«', { arrow: true, disabled: page <= 1 })}
+      ${mk(page - 1, '‹', { arrow: true, disabled: page <= 1 })}
+      ${nums}
+      ${mk(page + 1, '›', { arrow: true, disabled: page >= total })}
+      ${mk(total, '»', { arrow: true, disabled: page >= total })}
+      <span class="cmd-pager-info">共 ${total} 页</span>
+    </div>`;
+  }
+
+  function scoutSourceLabel(v) {
+    const map = {
+      'mcp-douyin-compass': '抖店罗盘',
+      'mcp-jst': '聚水潭',
+      url: '网店Url',
+    };
+    return map[String(v || '')] || (v ? String(v) : '—');
+  }
+
+  function scoutCandidatesHtml() {
+    const s = state.scout;
+    const f = s.candFilters;
+    const rows = s.candidates;
+    const scoped = s.activeTaskId ? state.tasks.find((t) => String(t.id) === String(s.activeTaskId)) : null;
+    const pageSize = 8;
+    const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
+    const page = Math.min(Math.max(1, Number(s.candPage) || 1), totalPages);
+    const pageRows = rows.slice((page - 1) * pageSize, page * pageSize);
+
+    // 草稿：控件自带文案，不再纵向叠 label；数值项用行内紧凑标签保证可读
+    const sel = (key, label, options) => `<label class="cmd-scout-f" title="${esc(label)}">${ui.select({
+      options,
+      value: f[key],
+      attrs: 'data-scout-filter="' + key + '"',
+    })}</label>`;
+    const num = (key, label, placeholder, width) => `<label class="cmd-scout-f cmd-scout-f--inline" title="${esc(label)}"><span>${esc(label)}</span><input class="input" type="number" inputmode="numeric" placeholder="${esc(placeholder)}" value="${esc(f[key])}" data-scout-filter="${key}" style="width:${width || 68}px" /></label>`;
+
+    const taskOptions = [{ value: 'all', label: '全部任务' }].concat(
+      state.tasks.map((t) => ({ value: String(t.id), label: (t.name || t.id) + (t.taskOrigin === 'personal' ? '（个人）' : '') }))
+    );
+    const sourceOptions = [
+      { value: 'all', label: '全部来源' },
+      { value: 'mcp-douyin-compass', label: '抖店罗盘' },
+      { value: 'mcp-jst', label: '聚水潭' },
+      { value: 'url', label: 'URL 选品' },
+    ];
+    const rankOptions = [{ value: 'all', label: '全部榜单' }].concat(
+      Object.entries(RANK_LABELS).map(([k, v]) => ({ value: k, label: v }))
+    );
+
+    return `<div class="cmd-scout-main">
+      <div class="cmd-scout-head">
+        <h2 class="cmd-scout-title">候选商品池 <em>*</em> ${s.taskOrigin === 'personal' ? '个人任务' : '指派任务'}${scoped ? `<small>· ${esc(scoped.name || s.activeTaskId)}</small>` : ''}</h2>
+        <div class="cmd-scout-origin segmented" role="group" aria-label="任务来源">
+          <button type="button" class="${s.taskOrigin === 'assigned' ? 'active' : ''}" data-scout-origin="assigned">指派</button>
+          <button type="button" class="${s.taskOrigin === 'personal' ? 'active' : ''}" data-scout-origin="personal">个人</button>
+        </div>
+      </div>
+      ${s.fetching ? `<div class="cmd-scout-banner is-loading"><i class="cmd-scout-banner-dot"></i>正在抓取九榜（每榜需切榜 + 点类目，正常 1-3 分钟）… 请保持罗盘页面打开且已登录</div>` : ''}
+      ${s.categoryFallback ? `<div class="cmd-scout-banner is-warn">
+        <span><b>类目已降级</b>：所选「${esc(s.categoryFallback.requestedName || s.categoryFallback.requestedId)}」在罗盘页面级联里无法选中，本次按<b>上级类目</b>（id=${esc(s.categoryFallback.usedId)}）采集。数据范围更大，可能混入同级其它商品。</span>
+        <button type="button" class="cmd-scout-banner-x" data-scout-fb-dismiss>知道了</button>
+      </div>` : ''}
+      <div class="cmd-scout-filterbar">
+        <label class="cmd-scout-f cmd-scout-f-grow cmd-scout-search" title="搜索商品">
+          ${ui.icon('search', 14)}
+          <input class="input" type="search" placeholder="搜索" value="${esc(f.q)}" data-scout-filter="q" />
+        </label>
+        ${sel('status', '状态', [
+          { value: 'all', label: '全部状态' }, { value: 'pending', label: '待评估' },
+          { value: 'rejected', label: '已淘汰' }, { value: 'promoted', label: '已上架' },
+        ])}
+        ${sel('task', '任务', taskOptions)}
+        ${sel('source', '来源', sourceOptions)}
+        ${sel('rank', '榜单', rankOptions)}
+        ${sel('timeRange', '采集时间', [
+          { value: 'all', label: '全部时间' }, { value: 'today', label: '今日' },
+          { value: '7d', label: '近 7 天' }, { value: '30d', label: '近 30 天' },
+        ])}
+        ${ui.btn({ label: '重置', tone: 'ghost', size: 'sm', attrs: 'data-scout-filter-reset' })}
+        ${ui.btn({ label: '刷新', tone: 'ghost', size: 'sm', attrs: 'data-scout-refresh-candidates' })}
+      </div>
+      <div class="cmd-scout-filterbar cmd-scout-filterbar-2">
+        ${num('priceMin', '价格≥', '最低价')}${num('priceMax', '价格≤', '最高价')}
+        ${num('rankMin', '名次≥', '1')}${num('rankMax', '名次≤', '99')}
+        ${num('hitMin', '上榜次数≥', '2')}
+        ${num('salesMin', '销售额≥', '万元')}
+        ${num('clicksMin', '点击≥', '0')}
+        ${num('ordersMin', '销量≥', '0')}
+        ${num('rateMin', '转化率≥', '%')}
+        ${sel('sortBy', '排序', [
+          { value: 'rank', label: '最好名次' }, { value: 'hit', label: '上榜次数' },
+          { value: 'price', label: '价格' }, { value: 'sales', label: '销售额' },
+          { value: 'clicks', label: '点击量' }, { value: 'orders', label: '销量' },
+          { value: 'rate', label: '转化率' }, { value: 'created', label: '采集时间' },
+        ])}
+        ${sel('sortDir', '方向', [{ value: 'asc', label: '升序' }, { value: 'desc', label: '降序' }])}
+        ${s.fetching ? `<span class="tiny dim">正在抓取九榜…</span>` : ''}
+      </div>
+      ${
+        s.candidatesLoaded && rows.length
+          ? `<div class="cmd-table-wrap"><table class="cmd-table cmd-scout-table">
+              <thead><tr><th style="width:46px"></th><th>商品名称</th><th style="width:140px">获取时间</th><th style="width:110px">来源</th><th style="width:100px">销售价</th><th style="width:96px">采购价</th><th style="width:86px">状态</th><th style="width:96px">操作</th></tr></thead>
+              <tbody>${pageRows.map(scoutCandidateRowHtml).join('')}</tbody>
+            </table></div>
+            ${pagerHtml(page, totalPages, 'data-scout-page')}`
+          : `<div class="cmd-empty">${s.candidatesLoaded ? '没有符合条件的候选商品。试试放宽筛选条件，或在右栏发起九榜抓取。' : '正在读取候选池…'}</div>`
+      }
+    </div>`;
+  }
+
+  function scoutMetric(value, kind) {
+    const n = Number(value || 0);
+    if (!n) return '<span class="tiny dim">—</span>';
+    if (kind === 'money') return '¥' + (n / 100 >= 10000 ? (n / 1000000).toFixed(1) + '万' : Math.round(n / 100).toLocaleString());
+    if (kind === 'rate') return (n * 100).toFixed(1) + '%';
+    return n >= 10000 ? (n / 10000).toFixed(1) + '万' : Math.round(n).toLocaleString();
+  }
+
+  function scoutCandidateRowHtml(c) {
+    const price = moneyBand(c.priceMinCents, c.priceSuggestedCents, c.priceMaxCents);
+    const status = String(c.status || 'pending');
+    const statusLabel = status === 'rejected' ? '已淘汰' : status === 'promoted' ? '已上架' : '待评估';
+    const statusTone = status === 'rejected' ? 'slate' : status === 'promoted' ? 'green' : 'cyan';
+    const salePrice = '¥' + (Number(c.priceSuggestedCents || c.priceMinCents || 0) / 100).toFixed(2);
+    const thumb = c.imageUrl
+      ? `<img class="cmd-scout-thumb" src="${esc(c.imageUrl)}" alt="" loading="lazy" />`
+      : `<span class="cmd-scout-thumb cmd-scout-thumb-ph">${ui.icon('box', 14)}</span>`;
+    return `<tr data-scout-candidate="${c.id}">
+      <td><span class="cmd-scout-row-icon">${thumb}</span></td>
+      <td>
+        <div class="cmd-task-name" title="${esc(c.title)}">${esc(c.title)}</div>
+        <div class="cmd-task-id mono">${esc(c.productId)} · ${esc(c.taskId)}</div>
+      </td>
+      <td class="mono tiny">${esc(fmtTime(c.createdAt, true))}</td>
+      <td>${esc(scoutSourceLabel(c.sourceServer))}</td>
+      <td class="mono">${esc(salePrice)}</td>
+      <td class="mono dim" title="候选池暂未采集采购价">—</td>
+      <td>${ui.badge(statusLabel, { tone: statusTone, dot: true })}</td>
+      <td>
+        <div class="cmd-scout-row-actions">
+          <button type="button" class="cmd-scout-arrow" data-scout-detail="${c.id}" title="查看完整指标" aria-label="查看完整指标">${ui.icon('chevron-right', 15)}</button>
+          ${status === 'pending' ? `<button type="button" class="cmd-link is-danger" data-scout-reject="${c.id}">淘汰</button>` : ''}
+        </div>
+      </td>
+    </tr>`;
+  }
+
+  /** 点击行尾箭头：展示该候选商品的完整指标（数据仍在，只是主表按草稿保持简洁）。 */
+  function scoutCandidateDetail(id) {
+    const c = state.scout.candidates.find((x) => String(x.id) === String(id));
+    if (!c) {
+      toast('未找到该候选商品，请刷新候选池后重试', 'warn');
+      return;
+    }
+    const m = c.metrics || {};
+    const ranks = Array.isArray(c.rankTypes) ? c.rankTypes : [];
+    const row = (k, v) => `<div class="cmd-detail-row"><span>${esc(k)}</span><b>${v}</b></div>`;
+    const price = moneyBand(c.priceMinCents, c.priceSuggestedCents, c.priceMaxCents);
+    ui.modal({
+      title: '候选商品详情',
+      desc: esc(c.title || ''),
+      cls: 'modal-medium',
+      body: `<div class="cmd-detail-grid">
+        ${row('商品 ID', `<span class="mono">${esc(c.productId)}</span>`)}
+        ${row('任务编号', `<span class="mono">${esc(c.taskId)}</span>`)}
+        ${row('来源', esc(scoutSourceLabel(c.sourceServer)))}
+        ${row('获取时间', esc(fmtTime(c.createdAt, true)))}
+        ${row('价格带', `<span class="mono">${esc(price)}</span>`)}
+        ${row('销售价', `<span class="mono">¥${(Number(c.priceSuggestedCents || c.priceMinCents || 0) / 100).toFixed(2)}</span>`)}
+        ${row('最好名次', String(c.bestRank || '—'))}
+        ${row('上榜次数', String(c.hitCount || 1))}
+        ${row('上榜榜单', esc(ranks.length ? ranks.map(rankLabel).join(' / ') : '—'))}
+        ${row('销售额', scoutMetric(m.payAmountCents, 'money'))}
+        ${row('点击量', scoutMetric(m.clicks))}
+        ${row('销量', scoutMetric(m.orders))}
+        ${row('转化率', scoutMetric(m.payRate, 'rate'))}
+        ${row('状态', esc(String(c.status || 'pending')))}
+      </div>`,
+    });
+  }
+
+  const RANK_LABELS = {
+    rank_total: '总榜', rank_search: '搜索榜', rank_live: '直播榜', rank_card: '商品卡榜',
+    rank_author: '达人榜', rank_video: '短视频榜', rank_realtime: '实时榜',
+    rank_refund_after_buy: '退后购买榜', rank_peer_low_refund: '同行低退榜',
+  };
+  function rankLabel(r) { return RANK_LABELS[r] || r; }
+
+  function moneyBand(min, suggested, max) {
+    const fmt = (v) => '¥' + (Number(v || 0) / 100).toFixed(2);
+    const lo = Number(min) || 0;
+    const hi = Number(max) || 0;
+    return hi > lo ? `${fmt(lo)}~${fmt(hi)}` : fmt(suggested || lo);
   }
 
   function workbenchHtml() {
@@ -588,6 +1001,43 @@
       .join('')}</div>`;
   }
 
+  /** 个人任务详情：没有工作流工序，只说明归属与数据去向（绝不画空时间线冒充流程）。 */
+  function personalDetailHtml(d, task) {
+    const cancelled = String(d.stageStatus || '').toLowerCase() === 'cancelled';
+    return `<div class="cmd-detail">
+      <div class="cmd-detail-bar">
+        <button type="button" class="cmd-back" data-cmd-task-back>${ui.icon('chevron-left', 15)}<span>返回任务列表</span></button>
+        <span class="cmd-detail-crumb">运行台 / 任务详情：<b>${esc(task.name || d.projectNo)}</b>（个人任务 · 不走系统工作流）</span>
+        <div class="cmd-detail-right">${
+          cancelled
+            ? ui.badge('已终止', { tone: 'rose', dot: true })
+            : ui.btn({ label: '停止任务', icon: 'power', tone: 'danger', size: 'sm', attrs: 'data-cmd-stop' })
+        }</div>
+      </div>
+
+      <div class="cmd-card cmd-task-head">
+        <div>
+          <div class="cmd-task-head-title">个人选品任务 · ${esc(task.name || d.projectNo)}</div>
+          <div class="cmd-task-head-sub mono">任务编号 ${esc(d.projectNo || task.id || '')} · 采集来源 ${esc(d.triggerSource || '—')}</div>
+        </div>
+        <div class="cmd-task-head-progress">${ui.badge('直采 · 无工序', { tone: 'cyan', dot: true })}</div>
+      </div>
+
+      <div class="cmd-card">
+        <div class="cmd-card-head"><span>任务说明</span><span class="tiny dim">不挂工作流配方</span></div>
+        <div class="cmd-empty" style="text-align:left;line-height:1.8">
+          该任务由选品 Agent 自建：只做类目采集、把商品写入候选池（selection_candidate），
+          不占用工作流工序，也没有推进 / 审批环节。抓取结果请回选品 Agent 运行台的候选池查看。
+        </div>
+      </div>
+
+      <div class="cmd-card">
+        <div class="cmd-card-head"><span>最近轨迹</span><span class="tiny dim">全局操作账本（近 24h）</span></div>
+        ${detailTracesHtml()}
+      </div>
+    </div>`;
+  }
+
   function detailHtml() {
     const d = state.detail;
     const task = state.detailTask || {};
@@ -603,6 +1053,7 @@
         </div>
       </div>`;
     }
+    if (String(task.taskOrigin || '') === 'personal') return personalDetailHtml(d, task);
 
     const progress = d.stageTotal ? `${d.stageIndex}/${d.stageTotal}` : '—';
     return `<div class="cmd-detail">
@@ -706,10 +1157,10 @@
       res = await request('POST', base + '/approve', { approved: false, note });
       okMessage = '已驳回';
     } else if (kind === 'pause') {
-      res = await request('POST', base + '/pause', { note: note || '指挥官界面暂停任务' });
+      res = await request('POST', base + '/pause', { note: note || agentDisplayName() + '界面暂停任务' });
       okMessage = '任务已暂停';
     } else if (kind === 'resume') {
-      res = await request('POST', base + '/resume', { note: note || '指挥官界面恢复任务' });
+      res = await request('POST', base + '/resume', { note: note || agentDisplayName() + '界面恢复任务' });
       okMessage = '任务已恢复';
     } else if (kind === 'cancel') {
       const ok = await ui.confirm({
@@ -720,7 +1171,7 @@
         tone: 'danger',
       });
       if (!ok) return;
-      res = await request('POST', base + '/cancel', { note: note || '指挥官界面停止任务' });
+      res = await request('POST', base + '/cancel', { note: note || agentDisplayName() + '界面停止任务' });
       okMessage = '任务已停止';
     } else {
       return;
@@ -752,10 +1203,10 @@
 
     const res = await request('POST', base + '/' + kind, {
       note: kind === 'pause'
-        ? '指挥官界面暂停任务'
+        ? agentDisplayName() + '界面暂停任务'
         : kind === 'resume'
-          ? '指挥官界面恢复任务'
-          : '指挥官界面安全终止任务',
+          ? agentDisplayName() + '界面恢复任务'
+          : agentDisplayName() + '界面安全终止任务',
     });
     if (!res.ok) {
       toast((kind === 'pause' ? '暂停失败：' : kind === 'resume' ? '恢复失败：' : '终止失败：') + (res.error || '服务未连接'), 'warn');
@@ -825,7 +1276,7 @@
     const progress = d.stageTotal ? `${d.stageIndex}/${d.stageTotal}` : '—';
     const meta = [
       ['任务编号', `<span class="mono">${esc(d.projectNo || projectNo)}</span>`],
-      ['工作流', esc(d.pipelineName || '未匹配配方')],
+      ['工作流', String(task.taskOrigin || '') === 'personal' ? '个人任务（不走工作流）' : esc(d.pipelineName || '未匹配配方')],
       ['终态', ui.badge(st.label, { tone: st.tone, dot: true })],
       ['工序进度', esc(progress)],
       ['来源', esc(d.triggerSource || '—')],
@@ -1062,7 +1513,9 @@
         .map((q) => `<button type="button" class="cmd-quick" data-cmd-quick="${esc(q)}">${esc(q)}</button>`)
         .join('');
       return `<div class="cw-empty">
-        <div class="tiny dim">向指挥官发送一条消息开始会话，或点左下角 [+] 挂载附件 / 拉起群聊。</div>
+        <div class="tiny dim">向${esc(agentDisplayName())}发送一条消息开始会话，或点左下角 [+] 挂载附件${
+          IS_COMMANDER ? ' / 拉起群聊' : ''
+        }。</div>
         ${quick ? `<div class="cmd-quick-list">${quick}</div>` : ''}
       </div>`;
     }
@@ -1194,10 +1647,14 @@
         <div class="cw-input-wrap">
           <button type="button" class="cw-plus" data-cw-plus title="更多"${archived ? ' disabled' : ''}>+</button>
           <div class="cw-plus-menu" data-cw-plus-menu hidden>
-            <button type="button" class="cw-plus-item" data-cw-group>
+            ${
+              IS_COMMANDER
+                ? `<button type="button" class="cw-plus-item" data-cw-group>
               <span class="cw-plus-ico">👥</span>
               <span><b>拉起 Agent 群聊</b><em>多专员协同会诊</em></span>
-            </button>
+            </button>`
+                : ''
+            }
             <button type="button" class="cw-plus-item" data-cw-file="doc">
               <span class="cw-plus-ico">📎</span>
               <span><b>上传附件</b><em>Excel / CSV / PDF</em></span>
@@ -1212,7 +1669,7 @@
               ? '已归档会话（只读）…'
               : state.cwKind === 'group'
                 ? '输入会诊诉求，@ 专员发言…（Enter 发送）'
-                : '输入您想发送给指挥官的指令或反馈…'
+                : '输入您想发送给' + esc(agentDisplayName()) + '的指令或反馈…'
           }" data-cw-input autocomplete="off"${archived ? ' disabled' : ''} />
           <button type="button" class="cw-send" data-cw-send${state.busy || archived ? ' disabled' : ''}>发送 ↵</button>
         </div>
@@ -2404,20 +2861,28 @@
     </aside>`;
   }
 
+  // 非 MCP 服务的工具（builtin / api）归「其它工具调用」独立面板，与「精准挂载 MCP 工具」并列。
+  function isOtherTool(tool) {
+    return !!(tool && tool.kind && tool.kind !== 'mcp');
+  }
+
   function skillToolGroups() {
-    const groups = new Map();
+    const mcpGroups = new Map();
+    const otherGroups = new Map();
     (state.skillTools || []).forEach((tool) => {
       const key = tool.serverId || 'unknown';
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(tool);
+      const target = isOtherTool(tool) ? otherGroups : mcpGroups;
+      if (!target.has(key)) target.set(key, []);
+      target.get(key).push(tool);
     });
     const catalog = new Set((state.skillTools || []).map((t) => t.canonical));
     const missing = ((state.skillDraft && state.skillDraft.allowedTools) || []).filter((t) => !catalog.has(t));
-    return { groups, missing };
+    return { mcpGroups, otherGroups, missing };
   }
 
-  function skillToolsHtml() {
-    const { groups, missing } = skillToolGroups();
+  function skillToolsHtml(onlyOther) {
+    const { mcpGroups, otherGroups, missing } = skillToolGroups();
+    const groups = onlyOther ? otherGroups : mcpGroups;
     const selected = new Set((state.skillDraft && state.skillDraft.allowedTools) || []);
     const expanded = new Set(state.skillExpandedServers || []);
 
@@ -2455,7 +2920,7 @@
     for (const [serverId, tools] of groups) {
       parts.push(renderGroup(serverId, serverId, tools, false));
     }
-    if (missing.length) {
+    if (!onlyOther && missing.length) {
       parts.push(
         renderGroup(
           '__missing__',
@@ -2469,7 +2934,11 @@
         )
       );
     }
-    return parts.length ? parts.join('') : `<div class="cmd-mem-empty">暂无可用工具（MCP 服务未连接）。</div>`;
+    return parts.length
+      ? parts.join('')
+      : onlyOther
+        ? `<div class="cmd-mem-empty">暂无其它工具（内置 / Api 复合工具）。</div>`
+        : `<div class="cmd-mem-empty">暂无可用工具（MCP 服务未连接）。</div>`;
   }
 
   /** 一级分组全选框的选中/半选态与计数同步。 */
@@ -2528,7 +2997,13 @@
       <div class="cmd-skill-section">
         <div class="cmd-skill-section-title">精准挂载 MCP 工具 <span>(Scope by Skill · 只暴露勾选接口)</span></div>
         <div class="cmd-skill-tool-note">已选 <b data-skill-tool-count>${(d.allowedTools || []).length}</b> 个；大模型执行该技能时只能看到这些工具。</div>
-        <div class="cmd-skill-tools">${skillToolsHtml()}</div>
+        <div class="cmd-skill-tools">${skillToolsHtml(false)}</div>
+      </div>
+
+      <div class="cmd-skill-section">
+        <div class="cmd-skill-section-title">其它工具调用 <span>(内置 / Api 复合工具)</span></div>
+        <div class="cmd-skill-tool-note">非 MCP 服务的工具（builtin / Api 复合），同样按勾选暴露给模型。</div>
+        <div class="cmd-skill-tools">${skillToolsHtml(true)}</div>
       </div>
 
       <div class="cmd-skill-section">
@@ -2662,11 +3137,11 @@
   const MCP_TOKEN_BUDGET = 4000;
 
   function mcpAgentKey() {
-    return (state.profile && state.profile.key) || 'commander';
+    return (state.profile && state.profile.key) || AGENT_KEY;
   }
 
   function mcpAgentLabel() {
-    return (state.profile && (state.profile.displayName || state.profile.name)) || '指挥官';
+    return (state.profile && (state.profile.displayName || state.profile.name)) || agentDisplayName();
   }
 
   function mcpCurrentServer() {
@@ -2675,6 +3150,34 @@
 
   function mcpServerTools(serverId) {
     return (state.mcpTools || []).filter((t) => String(t.serverId || '') === String(serverId || ''));
+  }
+
+  function mcpAllowedEntries() {
+    return (state.profile && state.profile.allowedTools) || [];
+  }
+
+  /** 名册授权是上限：切片只能在授权范围内收紧，不能凭空授权新服务。 */
+  function mcpServerAllowed(serverId) {
+    if (IS_COMMANDER) return true;
+    const sid = String(serverId || '').toLowerCase();
+    return mcpAllowedEntries().some((entry) => {
+      const pattern = String(entry || '').trim().toLowerCase();
+      return pattern === '*' || pattern === sid + '.*' || pattern.startsWith(sid + '.');
+    });
+  }
+
+  function mcpToolAllowed(serverId, toolName) {
+    if (IS_COMMANDER) return true;
+    const sid = String(serverId || '').toLowerCase();
+    const canonical = sid + '.' + String(toolName || '').toLowerCase();
+    return mcpAllowedEntries().some((entry) => {
+      const pattern = String(entry || '').trim().toLowerCase();
+      return pattern === '*' || pattern === sid + '.*' || pattern === canonical;
+    });
+  }
+
+  function mcpServersForAgent() {
+    return (state.mcpServers || []).filter((s) => mcpServerAllowed(s.id));
   }
 
   function mcpServerMeta(server) {
@@ -2688,9 +3191,11 @@
 
   function mcpDeriveSelection(serverId) {
     const slice = state.mcpSlices ? state.mcpSlices[serverId] : null;
-    if (Array.isArray(slice)) return slice.slice();
     const names = mcpServerTools(serverId).map((t) => t.name);
-    const allowed = (state.profile && state.profile.allowedTools) || [];
+    if (Array.isArray(slice)) {
+      return slice.filter((name) => names.indexOf(name) !== -1 && mcpToolAllowed(serverId, name));
+    }
+    const allowed = mcpAllowedEntries();
     if (allowed.indexOf('*') !== -1 || allowed.indexOf(serverId + '.*') !== -1) return names;
     return names.filter((name) => allowed.indexOf(serverId + '.' + name) !== -1);
   }
@@ -2751,12 +3256,16 @@
 
   function mcpServerItemsHtml() {
     if (state.mcpLoading && !state.mcpLoaded) return `<div class="cmd-mem-empty">正在读取服务…</div>`;
+    const accessible = mcpServersForAgent();
+    if (!accessible.length) {
+      return `<div class="cmd-mem-empty">${state.mcpServers.length ? '当前 Agent 名册未授权任何 MCP 服务。' : '还没有接入 MCP 服务。'}</div>`;
+    }
     const kw = String(state.mcpSearch || '').trim().toLowerCase();
-    const rows = (state.mcpServers || []).filter((s) => {
+    const rows = accessible.filter((s) => {
       return !kw || [s.name, s.id, s.url].join(' ').toLowerCase().indexOf(kw) !== -1;
     });
     if (!rows.length) {
-      return `<div class="cmd-mem-empty">${state.mcpServers.length ? '没有匹配的服务。' : '还没有接入 MCP 服务。'}</div>`;
+      return `<div class="cmd-mem-empty">没有匹配的服务。</div>`;
     }
     return rows.map(mcpServerCardHtml).join('');
   }
@@ -2764,7 +3273,7 @@
   function mcpServerListHtml() {
     return `<aside class="cmd-slice-side">
       <div class="cmd-slice-side-head">
-        <div class="cmd-slice-side-title">${ui.icon('server', 14)}<span>全局 MCP 服务 <em>(Global MCP Servers)</em></span></div>
+        <div class="cmd-slice-side-title">${ui.icon('server', 14)}<span>${IS_COMMANDER ? '全局 MCP 服务' : '可用 MCP 服务'} <em>(${IS_COMMANDER ? 'Global MCP Servers' : 'Scoped MCP Servers'})</em></span></div>
         <button type="button" class="cmd-slice-new" data-mcp-new title="打开主界面 MCP 插件管理">${ui.icon('plus', 12)} 接入新服务</button>
       </div>
       <label class="cmd-slice-search">${ui.icon('search', 13)}
@@ -2775,10 +3284,11 @@
   }
 
   function mcpToolRowHtml(tool) {
-    const checked = (state.mcpSelected || []).indexOf(tool.name) !== -1;
+    const allowed = mcpToolAllowed(state.mcpServerId, tool.name);
+    const checked = allowed && (state.mcpSelected || []).indexOf(tool.name) !== -1;
     const risk = mcpRiskTag(tool);
-    return `<label class="cmd-slice-tool${checked ? ' is-on' : ''}" data-mcp-tool-row="${esc(tool.name)}">
-      <input type="checkbox" data-mcp-tool="${esc(tool.name)}"${checked ? ' checked' : ''} />
+    return `<label class="cmd-slice-tool${checked ? ' is-on' : ''}${allowed ? '' : ' is-locked'}" data-mcp-tool-row="${esc(tool.name)}">
+      <input type="checkbox" data-mcp-tool="${esc(tool.name)}"${checked ? ' checked' : ''}${allowed ? '' : ' disabled'} />
       <div class="cmd-slice-tool-main">
         <div class="cmd-slice-tool-name">
           <span class="mono">${esc(state.mcpServerId)}.${esc(tool.name)}</span>
@@ -2790,6 +3300,7 @@
         <span class="cmd-slice-tag ${risk.cls}">${esc(risk.label)}</span>
         <span class="cmd-slice-tag is-kind">${esc(mcpKindTag(tool))}</span>
         ${String(tool.declaredRisk || '').toLowerCase() === 'irreversible' ? '<span class="cmd-slice-tag is-danger">敏感</span>' : ''}
+        ${allowed ? '' : '<span class="cmd-slice-tag is-dim">名册未授权</span>'}
       </div>
     </label>`;
   }
@@ -2834,7 +3345,7 @@
     const pct = mcpBudgetPct(tokens);
     const paged = mcpPagedTools();
     const warn = tokens >= 3500 || pct >= 90;
-    const options = (state.mcpServers || []).map((s) => {
+    const options = mcpServersForAgent().map((s) => {
       return `<option value="${esc(s.id)}"${s.id === server.id ? ' selected' : ''}>${esc(s.name || s.id)} · ${esc(s.id)}</option>`;
     }).join('');
 
@@ -2912,8 +3423,8 @@
     if (state.mcpLoading && !state.mcpLoaded) {
       return `<section class="cmd-slice-main"><div class="cmd-empty"><span class="spinner"></span> 正在读取 MCP 工具清单…</div></section>`;
     }
-    if (!(state.mcpServers || []).length) {
-      return `<section class="cmd-slice-main"><div class="cmd-slice-empty">${ui.icon('plugin', 24)}<b>暂无 MCP 服务</b><span>请先在主界面「MCP 插件」接入服务，再回来做工具切片。</span><button type="button" class="cmd-slice-go" data-mcp-new>去主界面接入</button></div></section>`;
+    if (!mcpServersForAgent().length) {
+      return `<section class="cmd-slice-main"><div class="cmd-slice-empty">${ui.icon('plugin', 24)}<b>${state.mcpServers.length ? '当前 Agent 名册未授权 MCP 服务' : '暂无 MCP 服务'}</b><span>${state.mcpServers.length ? '名册 allowedTools 未包含任何 MCP 服务；切片只能收紧授权，不能凭空授权新服务。' : '请先在主界面「MCP 插件」接入服务，再回来做工具切片。'}</span><button type="button" class="cmd-slice-go" data-mcp-new>去主界面接入</button></div></section>`;
     }
     return `<section class="cmd-slice-main">
       <div class="cmd-slice-head">
@@ -2957,8 +3468,9 @@
     }
     state.mcpSlices = results[2].ok && results[2].data && results[2].data.slices ? results[2].data.slices : {};
     state.mcpLoaded = true;
-    const exists = state.mcpServers.find((s) => s.id === state.mcpServerId);
-    const target = exists || state.mcpServers.find((s) => s.state === 'connected') || state.mcpServers[0] || null;
+    const accessible = mcpServersForAgent();
+    const exists = accessible.find((s) => s.id === state.mcpServerId);
+    const target = exists || accessible.find((s) => s.state === 'connected') || accessible[0] || null;
     state.mcpServerId = target ? target.id : null;
     state.mcpSelected = target ? mcpDeriveSelection(target.id) : [];
     state.mcpPage = 1;
@@ -3066,6 +3578,11 @@
   }
 
   function openGlobalMcpPage() {
+    if (EMBEDDED && typeof WB.go === 'function') {
+      WB.go('mcp');
+      toast('已切换到 MCP 插件管理', 'info');
+      return;
+    }
     const bridge = window.workbench;
     if (bridge && typeof bridge.navigateMain === 'function') {
       bridge.navigateMain('#/mcp');
@@ -3394,8 +3911,56 @@
     toast('轨迹日志已导出', 'success');
   }
 
+  /** 新增「配置」页签：当前 Agent 的只读总览（身份 / 模型 / 装配 / 数据源）。 */
+  function configHtml() {
+    const model = modelLabel();
+    const llm = llmSnapshot();
+    const app = (WB.data && WB.data.app) || {};
+    const src = app.source || 'loading';
+    const srcLabel = src === 'live' ? '在线（真实接口）' : src === 'offline' ? '离线（服务未响应）' : '加载中';
+    const memCount = state.memory
+      ? ((state.memory.memories || []).length + (state.memory.knowledge || []).length)
+      : 0;
+    const skillCount = (state.skills || []).length;
+    const toolCount = (state.mcpSelected || []).length;
+    const card = (title, rows, extra) => `<div class="cmd-config-card">
+      <div class="cmd-config-card-title">${esc(title)}</div>
+      <dl class="kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>
+      ${extra || ''}
+    </div>`;
+    return `<div class="cmd-config">
+      <div class="cmd-config-head">
+        <h2>Agent 配置</h2>
+        <p>只读总览 · 模型与供应商配置请到主窗口「设置」页</p>
+      </div>
+      <div class="cmd-config-grid">
+        ${card('身份', [
+          ['名称', esc(agentDisplayName())],
+          ['标识', `<span class="mono">${esc(AGENT_KEY)}</span>`],
+          ['职责', esc(agentDescription())],
+        ])}
+        ${card('模型', [
+          ['当前模型', esc(model.text)],
+          ['运行模式', model.online ? '在线 live' : '离线 offline'],
+          ['全局默认', `<span class="mono">${esc(llm.defaultModel || '—')}</span>`],
+        ], `<button type="button" class="btn btn-ghost btn-sm" data-global-nav="settings">到设置页切换模型</button>`)}
+        ${card('装配', [
+          ['记忆条目', String(memCount)],
+          ['技能', String(skillCount)],
+          ['挂载工具', String(toolCount)],
+        ])}
+        ${card('数据源', [
+          ['状态', srcLabel],
+          ['本地服务', `<span class="mono">${esc(app.endpoint || '127.0.0.1:5301')}</span>`],
+        ], `<button type="button" class="btn btn-ghost btn-sm" data-global-nav="settings">前往系统设置</button>`)}
+      </div>
+    </div>`;
+  }
+
   function mainHtml() {
     if (!state.loaded) return `<div class="cmd-empty"><span class="spinner"></span> 正在读取真实数据…</div>`;
+    // 选品 Agent 运行台：左栏固定显示候选池商品列表（任务详情仍沿用原视图）
+    if (IS_SCOUT && state.panel === 'workbench' && state.view !== 'task') return scoutCandidatesHtml();
     if (state.panel === 'workbench' && state.view === 'task') return detailHtml();
     if (state.panel === 'chat') return chatHtml();
     if (state.panel === 'pipelines') return pipelinesHtml();
@@ -3403,25 +3968,117 @@
     if (state.panel === 'skills') return skillsHtml();
     if (state.panel === 'mcp') return mcpHtml();
     if (state.panel === 'logs') return logsHtml();
+    if (state.panel === 'config') return configHtml();
     return workbenchHtml();
   }
 
   /* ------------------------------ 渲染：右侧指令台 ------------------------------ */
 
   function dockLogs() {
-    const items = state.activity.slice(0, 10).map((a) => ({
-      at: a.at,
-      tag: a.kind === 'pipeline' ? 'Pipeline' : String(a.agentKey || '').replace(/^./, (c) => c.toUpperCase()),
-      text: a.text,
-    }));
-    const extra = state.dockExtra.map((e) => ({ at: e.at, tag: 'Commander', text: e.text }));
+    const items = state.activity
+      .filter((a) => {
+        if (IS_COMMANDER || a.kind === 'pipeline') return true;
+        return String(a.agentKey || '').toLowerCase() === AGENT_KEY;
+      })
+      .slice(0, 10)
+      .map((a) => ({
+        at: a.at,
+        tag: a.kind === 'pipeline' ? 'Pipeline' : String(a.agentKey || '').replace(/^./, (c) => c.toUpperCase()),
+        text: a.text,
+      }));
+    const extra = state.dockExtra.map((e) => ({ at: e.at, tag: agentEnglishName(), text: e.text }));
     return extra.concat(items).sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 14);
   }
 
+  function dockChips() {
+    if (!IS_COMMANDER) {
+      const prompts = (state.profile && state.profile.quickPrompts) || [];
+      return prompts.slice(0, 4).map((text) => ({
+        label: text.length > 18 ? text.slice(0, 18) + '…' : text,
+        text,
+      }));
+    }
+    return DOCK_CHIPS;
+  }
+
+  /* ------------------------------ 选品 Agent：右侧任务列表 dock ------------------------------ */
+
+  function scoutDockTasks() {
+    const s = state.scout;
+    const now = Date.now();
+    return state.tasks.filter((t) => {
+      const origin = String(t.taskOrigin || 'assigned');
+      if (origin !== s.taskOrigin) return false;
+      if (s.taskRange !== 'all') {
+        const at = t.createdAt ? new Date(t.createdAt).getTime() : 0;
+        const win = s.taskRange === 'today' ? 24 * 3600 * 1000 : 7 * 24 * 3600 * 1000;
+        if (!at || now - at > win) return false;
+      }
+      // 个人任务由 Scout 自己创建，天然属于本 Agent，不再按工序指派过滤；
+      // 指派任务才需要判断当前工序是否落到 scout。
+      if (s.taskOrigin === 'assigned' && !taskBelongsToAgent(t)) return false;
+      return true;
+    });
+  }
+
+  /** 草稿任务卡片：任务名称 / 创建时间两行，右侧「ⓘ 状态」胶囊。 */
+  function scoutDockTaskRowHtml(task) {
+    const st = scoutTaskState(task);
+    const active = String(task.id) === String(state.scout.activeTaskId);
+    return `<div class="cmd-scout-task${active ? ' is-active' : ''}" data-scout-task="${esc(task.id)}" title="点击查看该任务的候选池商品">
+      <div class="cmd-scout-task-main">
+        <div class="cmd-scout-task-name">${esc(task.name || task.id)}</div>
+        <div class="cmd-scout-task-time mono">${esc(fmtTime(task.createdAt || task.updatedAt, true))}</div>
+      </div>
+      <span class="cmd-scout-task-status">${ui.icon('info', 12)}<span>${esc(st.label)}</span></span>
+    </div>`;
+  }
+
+  function scoutDockHtml() {
+    const s = state.scout;
+    const rows = scoutDockTasks();
+    const pageSize = 4;
+    const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
+    const page = Math.min(Math.max(1, Number(s.dockPage) || 1), totalPages);
+    const pageRows = rows.slice((page - 1) * pageSize, page * pageSize);
+    return `<aside class="cmd-dock cmd-scout-dock${s.dockCollapsed ? ' is-collapsed' : ''}">
+      <div class="cmd-scout-dock-head">
+        <div class="cmd-dock-title">任务列表</div>
+        <button type="button" class="cmd-dock-toggle" data-scout-dock-toggle
+          title="${s.dockCollapsed ? '展开任务列表' : '收起任务列表'}" aria-expanded="${!s.dockCollapsed}">
+          ${ui.icon(s.dockCollapsed ? 'chevron-left' : 'chevron-right', 14)}
+        </button>
+      </div>
+      <div class="cmd-scout-dock-body">
+        <div class="cmd-scout-filters">
+          <label class="cmd-scout-range" title="按发起时间筛选">
+            ${ui.icon('clock', 13)}
+            <select class="input" data-scout-range>
+              <option value="all"${s.taskRange === 'all' ? ' selected' : ''}>时间</option>
+              <option value="today"${s.taskRange === 'today' ? ' selected' : ''}>今日发起</option>
+              <option value="7d"${s.taskRange === '7d' ? ' selected' : ''}>近 7 天</option>
+            </select>
+          </label>
+          ${ui.btn({ label: '+ 个人任务', tone: 'outline', size: 'sm', attrs: 'data-scout-new-task' })}
+        </div>
+        <div class="cmd-scout-task-list">
+          ${
+            pageRows.length
+              ? pageRows.map(scoutDockTaskRowHtml).join('')
+              : `<div class="cmd-empty">${s.taskOrigin === 'personal' ? '还没有个人任务，点「+ 个人任务」发起选品。' : '暂无指派任务。'}</div>`
+          }
+        </div>
+        ${pagerHtml(page, totalPages, 'data-scout-dock-page')}
+        <div class="cmd-scout-dock-foot tiny dim">${rows.length} 个任务 · 点任务查看候选池</div>
+      </div>
+    </aside>`;
+  }
+
   function dockHtml() {
+    if (IS_SCOUT) return scoutDockHtml();
     return `<aside class="cmd-dock">
       <div class="cmd-dock-head">
-        <div><div class="cmd-dock-title">指挥官协同与指令台</div><div class="cmd-dock-sub">Commander Copilot Dock</div></div>
+        <div><div class="cmd-dock-title">${esc(agentDisplayName())}协同与指令台</div><div class="cmd-dock-sub">${esc(agentEnglishName())} Copilot Dock</div></div>
         <span class="tiny dim">Streaming Agent Handoff Logs</span>
       </div>
       <div class="cmd-dock-logs">${
@@ -3437,11 +4094,11 @@
               .join('')
           : `<div class="cmd-empty">暂无协同日志。</div>`
       }</div>
-      <div class="cmd-dock-chips">${DOCK_CHIPS.map(
+      <div class="cmd-dock-chips">${dockChips().map(
         (c) => `<button type="button" class="cmd-chip" data-cmd-chip="${esc(c.text)}">${esc(c.label)}</button>`
       ).join('')}</div>
       <div class="cmd-dock-input">
-        <textarea class="input cmd-dock-textarea" rows="2" placeholder="向指挥官下达指令…（Enter 发送）" data-cmd-dock-input></textarea>
+        <textarea class="input cmd-dock-textarea" rows="2" placeholder="向${esc(agentDisplayName())}下达指令…（Enter 发送）" data-cmd-dock-input></textarea>
         <button type="button" class="cmd-dock-send" data-cmd-dock-send title="发送">${ui.icon('zap', 15)}</button>
       </div>
     </aside>`;
@@ -3455,8 +4112,8 @@
       request('GET', '/api/pipelines'),
       request('GET', '/api/commander/activity?limit=40'),
       request('GET', '/api/operations/?sinceHours=24&limit=30'),
-      request('GET', '/api/agents/commander/memory'),
-      request('GET', '/api/agents/commander'),
+      request('GET', AGENT_BASE + '/memory'),
+      request('GET', AGENT_BASE + ''),
       request('GET', '/api/mcp/tools'),
       request('GET', '/api/approvals?status=pending&limit=50'),
       request('GET', '/api/llm/settings'),
@@ -3501,22 +4158,22 @@
   /* ------------------------------ 记忆体：自学习工作区 ------------------------------ */
 
   async function loadMemoryBundle() {
-    const res = await request('GET', '/api/agents/commander/memory');
+    const res = await request('GET', AGENT_BASE + '/memory');
     if (res.ok && res.data) state.memory = res.data;
   }
 
   async function loadMemoryTeam() {
-    const res = await request('GET', '/api/agents/commander/memory/team?limit=50');
+    const res = await request('GET', AGENT_BASE + '/memory/team?limit=50');
     if (res.ok && Array.isArray(res.data)) state.memTeam = res.data;
   }
 
   async function loadMemoryTeamOverview() {
-    const res = await request('GET', '/api/agents/commander/memory/team/overview');
+    const res = await request('GET', AGENT_BASE + '/memory/team/overview');
     if (res.ok && Array.isArray(res.data)) state.memTeamOverview = res.data;
   }
 
   async function loadMemoryScopes() {
-    const res = await request('GET', '/api/agents/commander/memory/scopes');
+    const res = await request('GET', AGENT_BASE + '/memory/scopes');
     if (res.ok && res.data) state.memScopes = res.data;
   }
 
@@ -3530,7 +4187,7 @@
       if (channel) tags.push(channel.label);
     }
     const query = tags.length ? '?tags=' + encodeURIComponent(tags.join(',')) : '';
-    const res = await request('GET', '/api/agents/commander/memory/preview' + query);
+    const res = await request('GET', AGENT_BASE + '/memory/preview' + query);
     state.memPreview = res.ok ? res.data : null;
   }
 
@@ -3755,7 +4412,7 @@
 
   function cwEnsureId() {
     if (state.cwConversationId) return state.cwConversationId;
-    const key = 'wizstar.agent.conv.commander';
+    const key = 'wizstar.agent.conv.' + AGENT_KEY;
     let id = '';
     try {
       id = window.localStorage.getItem(key) || '';
@@ -3763,7 +4420,7 @@
       /* 忽略 */
     }
     if (!id) {
-      id = 'ui-commander-' + Date.now().toString(36);
+      id = 'ui-' + AGENT_KEY + '-' + Date.now().toString(36);
       try {
         window.localStorage.setItem(key, id);
       } catch (_) {
@@ -3775,18 +4432,18 @@
   }
 
   async function cwLoadSessions() {
-    const res = await request('GET', '/api/agents/commander/sessions?limit=50&includeArchived=true');
+    const res = await request('GET', AGENT_BASE + '/sessions?limit=50&includeArchived=true');
     state.cwSessionsLoaded = true;
     state.cwSessions = res.ok && res.data ? res.data.sessions || [] : [];
   }
 
   async function cwLoadMemory() {
-    const res = await request('GET', '/api/agents/commander/memory');
+    const res = await request('GET', AGENT_BASE + '/memory');
     if (res.ok) state.cwMemory = res.data;
   }
 
   async function cwLoadHistory(convId) {
-    const res = await request('GET', '/api/agents/commander/conversations/' + encodeURIComponent(convId));
+    const res = await request('GET', AGENT_BASE + '/conversations/' + encodeURIComponent(convId));
     if (!res.ok || !res.data) {
       state.chat = [];
       return;
@@ -3826,7 +4483,7 @@
 
   function cwRememberConversation(id) {
     try {
-      window.localStorage.setItem('wizstar.agent.conv.commander', id);
+      window.localStorage.setItem('wizstar.agent.conv.' + AGENT_KEY, id);
     } catch (_) {
       /* 忽略 */
     }
@@ -3845,7 +4502,7 @@
   }
 
   function cwNewConversation() {
-    const id = 'ui-commander-' + Date.now().toString(36);
+    const id = 'ui-' + AGENT_KEY + '-' + Date.now().toString(36);
     state.cwConversationId = id;
     cwRememberConversation(id);
     state.cwKind = 'single';
@@ -3866,7 +4523,7 @@
   async function cwArchiveSession(convId, archived) {
     const res = await request(
       'POST',
-      '/api/agents/commander/sessions/' + encodeURIComponent(convId) + '/archive',
+      AGENT_BASE + '/sessions/' + encodeURIComponent(convId) + '/archive',
       { archived }
     );
     if (!res.ok) {
@@ -3899,7 +4556,7 @@
     });
     if (!ok) return;
 
-    const res = await request('DELETE', '/api/agents/commander/sessions/' + encodeURIComponent(convId));
+    const res = await request('DELETE', AGENT_BASE + '/sessions/' + encodeURIComponent(convId));
     if (!res.ok) {
       toast('删除失败：' + (res.error || '服务未连接'), 'warn');
       return;
@@ -3965,7 +4622,7 @@
       ? ['# 群聊会诊 · ' + (state.cwGroup.title || '未命名会诊'), '',
           '- 参会 Agent：' + (state.cwGroup.participants || []).map(agentShort).join('、'),
           '- 导出时间：' + new Date().toLocaleString('zh-CN'), '']
-      : ['# 指挥官会话', '', '- 导出时间：' + new Date().toLocaleString('zh-CN'), ''];
+      : ['# ' + agentDisplayName() + '会话', '', '- 导出时间：' + new Date().toLocaleString('zh-CN'), ''];
     if (isGroup) {
       (state.cwGroup.messages || []).forEach((m) => {
         lines.push('## ' + (m.role === 'user' ? '用户' : m.name || agentShort(m.role)), '', m.text || '', '');
@@ -3979,7 +4636,7 @@
           });
           return;
         }
-        lines.push(m.role === 'user' ? '## 用户' : '## 指挥官', '', m.text, '');
+        lines.push(m.role === 'user' ? '## 用户' : '## ' + agentDisplayName(), '', m.text, '');
       });
     }
     downloadText('commander-chat-' + Date.now() + '.md', lines.join('\n'), 'text/markdown;charset=utf-8');
@@ -4005,8 +4662,10 @@
   async function selectCommanderModel(modelId) {
     closeCmdModelMenu();
     if (!modelId) return;
-    if (modelId === effectiveAgentModel('commander')) return;
-    const res = await request('PUT', '/api/llm/bindings', { bindings: { commander: modelId } });
+    if (modelId === effectiveAgentModel(AGENT_KEY)) return;
+    const bindings = {};
+    bindings[AGENT_KEY] = modelId;
+    const res = await request('PUT', '/api/llm/bindings', { bindings });
     if (!res.ok || !res.data) {
       toast('模型切换失败：' + (res.error || '服务未连接'), 'warn');
       return;
@@ -4016,7 +4675,7 @@
     const top = document.querySelector('.cmd-top');
     if (top) top.outerHTML = topHtml();
     paint();
-    toast('指挥官已切换模型：' + modelId, 'success');
+    toast(agentDisplayName() + '已切换模型：' + modelId, 'success');
   }
 
   function openGroupModal() {
@@ -4326,7 +4985,7 @@
     });
     paint();
 
-    const res = await request('POST', '/api/agents/commander/chat', {
+    const res = await request('POST', AGENT_BASE + '/chat', {
       conversationId: conv,
       message: message || '请分析我挂载的附件。',
       attachments,
@@ -4335,7 +4994,7 @@
 
     if (!res.ok) {
       state.chat.push({ role: 'assistant', text: '调用失败：' + (res.error || '服务未连接') });
-      toast('指挥官调用失败', 'warn');
+      toast(agentDisplayName() + '调用失败', 'warn');
       paint();
       return;
     }
@@ -4354,6 +5013,432 @@
     state.cwAttachments = [];
     await cwLoadSessions();
     paint();
+  }
+
+  /* ------------------------------ 选品 Agent：动作 ------------------------------ */
+
+  async function scoutSelectTask(taskId) {
+    const s = state.scout;
+    s.activeTaskId = String(taskId);
+    s.candFilters.task = String(taskId);
+    s.candidatesLoaded = false;
+    s.candidates = [];
+    // 换任务时清掉上一个任务的类目降级提示，避免张冠李戴。
+    s.categoryFallback = null;
+    content();
+    await scoutLoadCandidates();
+  }
+
+  function scoutCandidateQuery() {
+    const f = state.scout.candFilters;
+    const p = new URLSearchParams();
+    const put = (k, v) => { if (v !== '' && v != null && v !== 'all') p.set(k, String(v)); };
+    put('q', f.q);
+    put('status', f.status);
+    // task 与右栏点行保持一致：筛选栏优先，其次 activeTaskId
+    put('taskId', f.task !== 'all' ? f.task : (state.scout.activeTaskId || ''));
+    put('source', f.source);
+    put('rank', f.rank);
+    put('priceMin', f.priceMin);
+    put('priceMax', f.priceMax);
+    put('rankMin', f.rankMin);
+    put('rankMax', f.rankMax);
+    put('hitMin', f.hitMin);
+    // 商品常规指标：销售额界面按万元输入、后端按元入参（×10000）；转化率按百分比入参
+    put('salesMin', f.salesMin === '' ? '' : Number(f.salesMin) * 10000);
+    put('clicksMin', f.clicksMin);
+    put('ordersMin', f.ordersMin);
+    put('rateMin', f.rateMin);
+    put('timeRange', f.timeRange);
+    put('sortBy', f.sortBy);
+    put('sortDir', f.sortDir);
+    p.set('limit', '500');
+    return p.toString();
+  }
+
+  async function scoutLoadCandidates() {
+    const s = state.scout;
+    const res = await request('GET', '/api/business/selection-candidates?' + scoutCandidateQuery());
+    if (res.ok && res.data) {
+      s.candidates = res.data.rows || [];
+    } else {
+      s.candidates = [];
+      toast('候选池读取失败：' + (res.error || '服务未连接'), 'warn');
+    }
+    s.candidatesLoaded = true;
+    s.candPage = 1; // 数据变化后回到第一页，避免停在越界页
+    content();
+  }
+
+  function scoutResetFilters() {
+    const s = state.scout;
+    s.candFilters = {
+      q: '', status: 'all', task: 'all', source: 'all', rank: 'all',
+      priceMin: '', priceMax: '', rankMin: '', rankMax: '', hitMin: '',
+      salesMin: '', clicksMin: '', ordersMin: '', rateMin: '',
+      timeRange: 'all', sortBy: 'rank', sortDir: 'asc',
+    };
+    s.activeTaskId = null;
+    content();
+    scoutLoadCandidates();
+  }
+
+  async function scoutRejectCandidate(id) {
+    const ok = await ui.confirm({
+      title: '淘汰该候选商品？',
+      desc: '标记为已淘汰并保留记录（不删除，可追溯）。淘汰原因记为「人工淘汰」。',
+      ok: '淘汰', tone: 'danger',
+    });
+    if (!ok) return;
+    const res = await request('POST', '/api/business/selection-candidates/' + encodeURIComponent(id) + '/reject', { reason: '人工淘汰' });
+    if (!res.ok) { toast('淘汰失败：' + (res.error || '服务未连接'), 'warn'); return; }
+    toast('已淘汰', 'success');
+    await scoutLoadCandidates();
+  }
+
+  // 把罗盘类目重建为多级树，供级联选择器使用。返回 [{ id, name, children }]；叶子 = 无 children。
+  // 兼容两种入参：① 扁平数组（parser 归一化输出：{id,name,parentId,depth}）；② 嵌套 children 树。
+  // 父子字段再做兜底（parentId / parentCateId / parent_cate_id / pid），避免上游字段变更导致建树失败。
+  function scoutBuildTree(items) {
+    const rows = [];
+    const pickParent = (it) => {
+      const p = it.parentId ?? it.parentCateId ?? it.parent_cate_id ?? it.pid ?? null;
+      return p == null || p === '' ? null : String(p);
+    };
+    const walk = (nodes, inheritedParent, depth) => {
+      (nodes || []).forEach((it) => {
+        const id = String(it.id ?? it.cate_id ?? it.value ?? '');
+        const name = it.name || it.cate_name || it.label || id;
+        const parentId = pickParent(it) ?? inheritedParent;
+        if (id && id !== '0') rows.push({ id, name, parentId, depth });
+        const children = it.children || it.items || it.sub_cate_list || it.cate_list;
+        if (Array.isArray(children) && children.length) walk(children, id || inheritedParent, depth + 1);
+      });
+    };
+    walk(items, null, 0);
+
+    const byId = new Map();
+    rows.forEach((it) => { if (!byId.has(it.id)) byId.set(it.id, { ...it, children: [] }); });
+    const roots = [];
+    byId.forEach((node) => {
+      const parent = node.parentId ? byId.get(node.parentId) : null;
+      if (parent && parent !== node) parent.children.push(node);
+      else roots.push(node);
+    });
+    // 按 depth 稳定排序（罗盘返回顺序可能不稳）
+    const sortRec = (arr) => {
+      arr.sort((a, b) => (a.depth - b.depth) || String(a.name).localeCompare(String(b.name), 'zh'));
+      arr.forEach((n) => sortRec(n.children));
+    };
+    sortRec(roots);
+    return roots;
+  }
+
+  // 解包 MCP tools/call 的返回：真实结构是
+  //   { content: [{ type:'text', text:'{"success":true,"data":{...}}' }], isError }
+  // 统一信封里业务负载在 data（成功）/ error（失败）。返回 { data, error }。
+  function scoutUnwrapMcpResult(rawResult) {
+    let payload = rawResult;
+    if (rawResult && Array.isArray(rawResult.content)) {
+      const textItem = rawResult.content.find((c) => c && c.type === 'text' && typeof c.text === 'string');
+      if (textItem) {
+        try { payload = JSON.parse(textItem.text); } catch (_) { payload = null; }
+      }
+    }
+    if (!payload || typeof payload !== 'object') return { data: null, error: null };
+    // 统一信封：{ success, data, error }
+    if (payload.success === false) {
+      return { data: null, error: (payload.error && payload.error.message) || '上游返回失败' };
+    }
+    if (payload.data !== undefined) return { data: payload.data, error: null };
+    return { data: payload, error: null };
+  }
+
+  async function scoutSyncCategories() {
+    const s = state.scout;
+    if (s.catsLoaded && s.catTree && s.catTree.length) { return s.catTree; }
+    toast('正在从抖店罗盘同步类目（需要探针在线）…', 'info');
+    const res = await request('POST', '/api/mcp/tools/call', {
+      serverId: 'mcp-douyin-compass',
+      name: 'get_compass_categories',
+      arguments: { forceRefresh: false },
+    });
+    if (!res.ok || !res.data) {
+      toast('类目同步失败：' + (res.error || '探针未连接或超时'), 'warn');
+      return [];
+    }
+    const { data, error } = scoutUnwrapMcpResult(res.data.result);
+    if (error) {
+      toast('类目同步失败：' + error, 'warn');
+      return [];
+    }
+    const payload = data || {};
+    const items = Array.isArray(payload) ? payload : payload.items || [];
+    s.catTree = scoutBuildTree(items);
+    s.catsLoaded = s.catTree.length > 0;
+    if (!s.catsLoaded) toast('类目树为空，请确认罗盘页面已登录且有类目权限', 'warn');
+    else toast(`已同步 ${s.catTree.length} 个一级类目`, 'success');
+    return s.catTree;
+  }
+
+  function scoutCreatePersonalTask() {
+    const s = state.scout;
+    s.selectionType = 'douyin';
+    s.selectedCatId = '';
+    s.selectedCatName = '';
+
+    const today = new Date();
+    const ds = today.getFullYear().toString() + String(today.getMonth() + 1).padStart(2, '0') + String(today.getDate()).padStart(2, '0');
+    const defaultTitle = ds + '-01';
+
+    const typeOptions = [
+      { value: 'douyin', label: '抖店罗盘选品' },
+      { value: 'jst', label: '聚水潭选品（开发中）' },
+      { value: 'url', label: 'URL选品（开发中）' },
+    ];
+
+    const overlay = ui.modal({
+      title: '创建个人选品任务',
+      desc: '个人任务不走系统工作流（不挂配方、无工序/审批）：只落一条任务单做采集容器，抓到的商品进 selection_candidate 候选池，不写商品主表。',
+      cls: 'modal-wide',
+      body: `<div class="cmd-form cmd-form--split">
+        <label class="field"><span class="field-label">任务名称</span>${ui.input({ placeholder: '如：' + defaultTitle, attrs: 'data-ps-title', value: defaultTitle })}</label>
+        <label class="field"><span class="field-label">选品类型</span>${ui.select({ options: typeOptions, value: 'douyin', attrs: 'data-ps-type' })}</label>
+        <div data-ps-douyin>
+          <div class="field"><span class="field-label">抖店罗盘类目</span>
+            <div class="cmd-scout-cat-row">
+              <div class="cmd-cascader" data-ps-cascader></div>
+              ${ui.btn({ label: '同步类目', tone: 'ghost', size: 'sm', attrs: 'data-ps-sync-cat' })}
+            </div>
+          </div>
+          <div class="tiny dim">选品类型=抖店罗盘时，需先同步类目再选择（多级联动，逐级下钻到叶子）；发起任务后自动抓取九榜。</div>
+        </div>
+        <div data-ps-jst hidden class="cmd-scout-placeholder">聚水潭供应商列表同步（mcp-jst 正在开发中，界面占位，暂不可发起）。</div>
+        <div data-ps-url hidden class="cmd-scout-placeholder">URL 选品：输入商品 URL 抓取商品信息（正在开发中，界面占位，暂不可发起）。</div>
+      </div>`,
+      actions: `${ui.btn({ label: '取消', tone: 'ghost', attrs: 'data-modal-close' })}
+        ${ui.btn({ label: '发起任务', tone: 'primary', attrs: 'data-ps-submit' })}`,
+    });
+
+    const typeEl = overlay.querySelector('[data-ps-type]');
+    const toggleType = () => {
+      const t = String((typeEl || {}).value || 'douyin');
+      s.selectionType = t;
+      const d = overlay.querySelector('[data-ps-douyin]');
+      const j = overlay.querySelector('[data-ps-jst]');
+      const u = overlay.querySelector('[data-ps-url]');
+      if (d) d.hidden = t !== 'douyin';
+      if (j) j.hidden = t !== 'jst';
+      if (u) u.hidden = t !== 'url';
+    };
+    if (typeEl) typeEl.addEventListener('change', toggleType);
+    toggleType();
+
+    // 级联选择器状态：catSel = { id, name(完整路径) }，catPath = 已展开的节点链（每级一个节点）
+    const cascaderEl = overlay.querySelector('[data-ps-cascader]');
+    let catTreeRoots = state.scout.catTree || [];
+    let catSel = { id: '', name: '' };
+    let catOpen = false;
+    let catPath = []; // 节点数组，从一级到当前已点选的层级
+
+    function renderCascader() {
+      if (!cascaderEl) return;
+      const hasTree = catTreeRoots && catTreeRoots.length > 0;
+      const triggerText = catSel.id
+        ? `<span class="cmd-cascader-value">${esc(catSel.name)}</span>`
+        : hasTree
+          ? `<span class="cmd-cascader-placeholder">请选择类目（逐级下钻）</span>`
+          : `<span class="cmd-cascader-placeholder">请先点「同步类目」</span>`;
+      const clearBtn = catSel.id
+        ? `<button type="button" class="cmd-cascader-clear" data-ps-cat-clear title="清除">×</button>`
+        : '';
+      cascaderEl.classList.toggle('is-empty', !hasTree);
+      let panel = '';
+      if (catOpen) {
+        if (!hasTree) {
+          panel = `<div class="cmd-cascader-panel"><div class="cmd-cascader-empty">还没有类目数据，请先点右侧「同步类目」。</div></div>`;
+        } else {
+          // 计算列数据：第 0 列 = 树根；第 i 列 = 前 i 层已选节点的 children
+          const columns = [];
+          let level = catTreeRoots;
+          columns.push(level);
+          for (let i = 0; i < catPath.length; i++) {
+            level = (catPath[i] && catPath[i].children) || [];
+            columns.push(level);
+          }
+          const colsHtml = columns
+            .map(
+              (nodes, colIdx) => `<div class="cmd-cascader-col">
+                ${nodes
+                  .map((n) => {
+                    const isLeaf = !(n.children && n.children.length);
+                    const onPath = catPath[colIdx] && catPath[colIdx].id === n.id;
+                    const isParent = onPath && catPath.length > colIdx + 1;
+                    return `<button type="button" class="cmd-cascader-item${isParent ? ' is-parent' : ''}${
+                      catSel.id === n.id ? ' is-selected' : ''
+                    }" data-ps-cat-node="${esc(n.id)}">
+                      <span>${esc(n.name)}</span>${isLeaf ? '' : `<i class="cmd-cascader-arrow">›</i>`}
+                    </button>`;
+                  })
+                  .join('')}
+              </div>`
+            )
+            .join('');
+          panel = `<div class="cmd-cascader-panel">${colsHtml}</div>`;
+        }
+      }
+      cascaderEl.innerHTML = `<button type="button" class="cmd-cascader-trigger" data-ps-cat-toggle>${triggerText}${clearBtn}<i class="cmd-cascader-caret">▾</i></button>${panel}`;
+    }
+
+    function openCascader() {
+      if (!catTreeRoots || !catTreeRoots.length) {
+        toast('还没有类目数据，请先点「同步类目」', 'warn');
+        return;
+      }
+      catOpen = true;
+      renderCascader();
+    }
+    function closeCascader() {
+      catOpen = false;
+      renderCascader();
+    }
+
+    cascaderEl.addEventListener('click', (e) => {
+      const toggle = e.target.closest('[data-ps-cat-toggle]');
+      const clear = e.target.closest('[data-ps-cat-clear]');
+      const node = e.target.closest('[data-ps-cat-node]');
+      // 关键：内部点击必须拦住冒泡。renderCascader() 会重写 innerHTML，导致 e.target
+      // 变成脱离文档的孤儿节点；若事件继续冒泡到 overlay 的「点外面就收起」判断，
+      // closest('[data-ps-cascader]') 会返回 null，面板刚渲染就被立刻关闭（表现为点击无响应）。
+      if (toggle || clear || node) e.stopPropagation();
+      if (clear) {
+        catSel = { id: '', name: '' };
+        catPath = [];
+        catOpen = false;
+        renderCascader();
+        return;
+      }
+      if (node) {
+        const id = node.dataset.psCatNode;
+        // 在当前展开的列里定位该节点，并找到其完整路径
+        const findIn = (nodes, trail) => {
+          for (const n of nodes || []) {
+            if (n.id === id) return trail.concat(n);
+            const hit = findIn(n.children, trail.concat(n));
+            if (hit) return hit;
+          }
+          return null;
+        };
+        const full = findIn(catTreeRoots, []);
+        if (!full) return;
+        const last = full[full.length - 1];
+        const isLeaf = !(last.children && last.children.length);
+        // 点击已选列上的节点 → 截断路径到该级，展开其子级
+        const idx = catPath.findIndex((p) => p.id === id);
+        if (idx !== -1 && idx < catPath.length - 1) {
+          catPath = catPath.slice(0, idx + 1);
+          catSel = { id: '', name: '' };
+          renderCascader();
+          return;
+        }
+        if (isLeaf) {
+          catSel = { id: last.id, name: full.map((n) => n.name).join(' / ') };
+          catPath = full.slice(0, -1);
+          catOpen = false;
+        } else {
+          catSel = { id: '', name: '' };
+          catPath = full;
+        }
+        renderCascader();
+        return;
+      }
+      if (toggle) {
+        if (catOpen) closeCascader();
+        else openCascader();
+      }
+    });
+
+    // 点击弹框空白处收起（不拦截提交/同步按钮）
+    overlay.addEventListener('click', (e) => {
+      if (!e.target.closest('[data-ps-cascader]')) closeCascader();
+    });
+
+    renderCascader();
+
+    const syncBtn = overlay.querySelector('[data-ps-sync-cat]');
+    if (syncBtn) {
+      syncBtn.addEventListener('click', async () => {
+        syncBtn.disabled = true;
+        const tree = await scoutSyncCategories();
+        syncBtn.disabled = false;
+        catTreeRoots = tree || [];
+        catSel = { id: '', name: '' };
+        catPath = [];
+        catOpen = false;
+        renderCascader();
+        if (!catTreeRoots.length) toast('类目树为空，请确认罗盘页面已登录', 'warn');
+      });
+    }
+
+    overlay.addEventListener('click', async (e) => {
+      if (!e.target.closest('[data-ps-submit]')) return;
+      const title = String((overlay.querySelector('[data-ps-title]') || {}).value || '').trim() || defaultTitle;
+      const t = String((overlay.querySelector('[data-ps-type]') || {}).value || 'douyin');
+      if (t !== 'douyin') {
+        toast('该选品类型正在开发中，暂不可发起', 'warn');
+        return;
+      }
+      const catId = String(catSel.id || '').trim();
+      const catName = String(catSel.name || '');
+      if (!catId) { toast('请选择抖店罗盘类目（先点「同步类目」并逐级选择）', 'warn'); return; }
+
+      // 个人任务不挂系统工作流：不选配方、不写 pipeline_id，只落一条任务单做候选池容器。
+      const btn = overlay.querySelector('[data-ps-submit]');
+      if (btn) btn.disabled = true;
+      const res = await request('POST', '/api/business/products', {
+        title, category: catName || catId, taskOrigin: 'personal',
+      });
+      if (btn) btn.disabled = false;
+      if (!res.ok) { toast('任务创建失败：' + (res.error || '服务未连接'), 'warn'); return; }
+      overlay.close();
+      const taskId = res.data && res.data.id;
+      toast('个人任务已创建：' + taskId, 'success');
+      await loadAll();
+      state.scout.taskOrigin = 'personal';
+      if (taskId) {
+        await scoutSelectTask(taskId);
+        // 创建后立即发起九榜抓取（异步，结果与类目绑定，走 Agent 层复合工具）。
+        // 九榜串行有真实耗时（正常 1-3 分钟），必须给加载态，不能让用户对着界面干等。
+        state.scout.fetching = true;
+        paint();
+        let fetchRes = { ok: false, error: '未发起请求' };
+        try {
+          fetchRes = await request('POST', '/api/agents/scout/selection-candidates/fetch', {
+            taskId, categoryId: catId, categoryName: catName || catId, dateRange: '7', pages: 1,
+          });
+        } finally {
+          state.scout.fetching = false;
+        }
+        if (fetchRes.ok) {
+          const d = fetchRes.data || {};
+          const failedN = (d.failedRanks || []).length;
+          // 类目降级：所选叶子在罗盘页面级联里选不中，实际按上级类目采集。
+          // toast 会消失，所以同时存进 state 在候选池头部常驻明示——
+          // 绝不能让用户以为拿到的是「精确到所选类目」的数据。
+          const fb = d.categoryFallback;
+          state.scout.categoryFallback = fb ? { ...fb, requestedName: catName || catId } : null;
+          if (fb) {
+            toast(`九榜抓取完成：入库 ${d.ingested || 0} 条，失败榜 ${failedN} 个。注意：所选类目在罗盘无法细分，已按上级类目采集（范围更大）`, 'warn');
+          } else {
+            toast(`九榜抓取完成：入库 ${d.ingested || 0} 条，失败榜 ${failedN} 个`, 'success');
+          }
+          await scoutLoadCandidates();
+        } else {
+          toast('九榜抓取失败：' + (fetchRes.error || '罗盘探针可能未连接'), 'warn');
+        }
+      }
+      paint();
+    });
   }
 
   async function createTask() {
@@ -4420,7 +5505,7 @@
     });
     if (!ok) return;
     const res = await request('POST', '/api/business/products/' + encodeURIComponent(projectNo) + '/pipeline/cancel', {
-      note: '指挥官界面人工终止',
+      note: agentDisplayName() + '界面人工终止',
     });
     if (!res.ok) {
       toast('终止失败：' + (res.error || '服务未连接'), 'warn');
@@ -4440,7 +5525,7 @@
     if (state.memLearning) return;
     state.memLearning = true;
     paint();
-    const res = await request('POST', '/api/agents/commander/memory/learn', {});
+    const res = await request('POST', AGENT_BASE + '/memory/learn', {});
     state.memLearning = false;
     if (!res.ok) {
       toast('提炼失败：' + (res.error || '服务未连接'), 'warn');
@@ -4512,7 +5597,7 @@
       const syncAgentKeys = [...overlay.querySelectorAll('[data-mem-sync]:checked')].map((el) => el.dataset.memSync);
       const res = await request(
         'POST',
-        '/api/agents/commander/memory/' + encodeURIComponent(id) + '/confirm',
+        AGENT_BASE + '/memory/' + encodeURIComponent(id) + '/confirm',
         { replace: !!conflict, syncAgentKeys }
       );
       if (!res.ok) {
@@ -4534,7 +5619,7 @@
       tone: 'danger',
     });
     if (!ok) return;
-    const res = await request('POST', '/api/agents/commander/memory/' + encodeURIComponent(id) + '/reject', {});
+    const res = await request('POST', AGENT_BASE + '/memory/' + encodeURIComponent(id) + '/reject', {});
     if (!res.ok) {
       toast('驳回失败：' + (res.error || '服务未连接'), 'warn');
       return;
@@ -4551,7 +5636,7 @@
       tone: 'danger',
     });
     if (!ok) return;
-    const res = await request('POST', '/api/agents/commander/memory/' + encodeURIComponent(id) + '/archive', {});
+    const res = await request('POST', AGENT_BASE + '/memory/' + encodeURIComponent(id) + '/archive', {});
     if (!res.ok) {
       toast('归档失败：' + (res.error || '服务未连接'), 'warn');
       return;
@@ -4600,10 +5685,10 @@
         <div class="cmd-mem-section-title">记忆归属与作用范围 <span>(Ownership &amp; Scope)</span></div>
         <div class="cmd-mem-scope-tabs">
           <button type="button" class="cmd-mem-scope-tab${mode === 'current' ? ' is-on' : ''}" data-mem-mode="current">
-            仅当前 Agent（指挥官）
+            仅当前 Agent（${esc(agentDisplayName())}）
           </button>
           <button type="button" class="cmd-mem-scope-tab${mode === 'selected' ? ' is-on' : ''}" data-mem-mode="selected">
-            指定同步给下属专员 (Selected)
+            ${IS_COMMANDER ? '指定同步给下属专员 (Selected)' : '指定同步给其他 Agent (Selected)'}
           </button>
           <button type="button" class="cmd-mem-scope-tab${mode === 'all' ? ' is-on' : ''}" data-mem-mode="all">
             升级为团队共享记忆（全员生效）
@@ -4612,10 +5697,10 @@
         <div class="cmd-mem-agent-chips" data-mem-agent-chips>
           <label class="cmd-mem-agent-chip is-owner is-on">
             <input type="checkbox" checked disabled />
-            <i class="cw-dot" data-agent="commander"></i>指挥官
+            <i class="cw-dot" data-agent="${esc(AGENT_KEY)}"></i>${esc(agentDisplayName())}
           </label>
           ${(state.wfAgents || [])
-            .filter((a) => a.key !== 'commander' && a.enabled !== false)
+            .filter((a) => a.key !== AGENT_KEY && a.enabled !== false)
             .map(
               (a) => `<label class="cmd-mem-agent-chip${selectedSync.has(a.key) && mode !== 'current' ? ' is-on' : ''}">
                 <input type="checkbox" data-mem-agent="${esc(a.key)}"${
@@ -4776,8 +5861,8 @@
         confirmed: isConfirmed,
       };
       const res = existing
-        ? await request('PUT', '/api/agents/commander/memory/' + encodeURIComponent(existing.id), payload)
-        : await request('POST', '/api/agents/commander/memory', payload);
+        ? await request('PUT', AGENT_BASE + '/memory/' + encodeURIComponent(existing.id), payload)
+        : await request('POST', AGENT_BASE + '/memory', payload);
       if (!res.ok) {
         toast('保存失败：' + (res.error || '服务未连接'), 'warn');
         return;
@@ -4890,8 +5975,8 @@
     const tags = (draft.tags || []).join(',');
     const res =
       draft.id === 'new'
-        ? await request('POST', '/api/agents/commander/knowledge', { title, tags, content })
-        : await request('PUT', '/api/agents/commander/knowledge/' + encodeURIComponent(draft.id), {
+        ? await request('POST', AGENT_BASE + '/knowledge', { title, tags, content })
+        : await request('PUT', AGENT_BASE + '/knowledge/' + encodeURIComponent(draft.id), {
             title,
             tags,
             content,
@@ -4912,12 +5997,12 @@
   async function deleteKnowledgeDoc(id) {
     const ok = await ui.confirm({
       title: '删除这条知识？',
-      desc: '删除后不再注入指挥官上下文，且不可恢复。',
+      desc: '删除后不再注入' + agentDisplayName() + '上下文，且不可恢复。',
       ok: '删除',
       tone: 'danger',
     });
     if (!ok) return;
-    const res = await request('DELETE', '/api/agents/commander/knowledge/' + encodeURIComponent(id));
+    const res = await request('DELETE', AGENT_BASE + '/knowledge/' + encodeURIComponent(id));
     if (!res.ok) {
       toast('删除失败：' + (res.error || '服务未连接'), 'warn');
       return;
@@ -4930,7 +6015,7 @@
   async function toggleKnowledgeEnabled(id) {
     const doc = ((state.memory && state.memory.knowledge) || []).find((k) => String(k.id) === String(id));
     if (!doc) return;
-    const res = await request('PUT', '/api/agents/commander/knowledge/' + encodeURIComponent(id), {
+    const res = await request('PUT', AGENT_BASE + '/knowledge/' + encodeURIComponent(id), {
       title: doc.title,
       tags: doc.tags || '',
       content: doc.content || '',
@@ -4953,7 +6038,7 @@
       tone: 'primary',
     });
     if (!ok) return;
-    const res = await request('POST', '/api/agents/commander/memory/team/broadcast', {});
+    const res = await request('POST', AGENT_BASE + '/memory/team/broadcast', {});
     if (!res.ok) {
       toast('广播失败：' + (res.error || '服务未连接'), 'warn');
       return;
@@ -4973,7 +6058,7 @@
     if (!ok) return;
     const res = await request(
       'POST',
-      '/api/agents/commander/memory/team/' + encodeURIComponent(id) + '/unshare',
+      AGENT_BASE + '/memory/team/' + encodeURIComponent(id) + '/unshare',
       {}
     );
     if (!res.ok) {
@@ -5028,7 +6113,7 @@
         toast('请填写共享主题与规则内容', 'warn');
         return;
       }
-      const res = await request('PUT', '/api/agents/commander/memory/team/' + encodeURIComponent(id), {
+      const res = await request('PUT', AGENT_BASE + '/memory/team/' + encodeURIComponent(id), {
         subject,
         metric: metric || null,
         valueText,
@@ -5053,7 +6138,7 @@
       tone: 'danger',
     });
     if (!ok) return;
-    const res = await request('DELETE', '/api/agents/commander/memory/' + encodeURIComponent(id));
+    const res = await request('DELETE', AGENT_BASE + '/memory/' + encodeURIComponent(id));
     if (!res.ok) {
       toast('删除失败：' + (res.error || '服务未连接'), 'warn');
       return;
@@ -5064,7 +6149,7 @@
 
   async function toggleMemoryL1(enabled) {
     const settings = (state.memory && state.memory.settings) || {};
-    const res = await request('PUT', '/api/agents/commander/context', {
+    const res = await request('PUT', AGENT_BASE + '/context', {
       maxMemoryChars: settings.maxMemoryChars,
       maxKnowledgeChars: settings.maxKnowledgeChars,
       enableL1Extraction: !!enabled,
@@ -5082,15 +6167,19 @@
   /* ------------------------------ 渲染根 ------------------------------ */
 
   function content() {
+    if (!isCurrent()) return;
     const root = document.querySelector('.cmd-page');
     const main = root && root.querySelector('[data-cmd-main]');
     const rail = root && root.querySelector('.cmd-rail');
     const dock = root && root.querySelector('.cmd-dock');
+    const top = root && root.querySelector('.cmd-top');
     if (main) main.innerHTML = mainHtml();
-    if (rail) rail.outerHTML = railHtml();
+    if (rail && !EMBEDDED) rail.outerHTML = railHtml();
     if (dock) dock.outerHTML = dockHtml();
+    // 顶栏页签高亮 / 模型态随状态变化同步刷新（事件委托绑在 .cmd-page，替换后仍有效）
+    if (top) top.outerHTML = topHtml();
     wireDynamic();
-    const log = document.querySelector('[data-cmd-chat-log]');
+    const log = root && root.querySelector('[data-cmd-chat-log]');
     if (log) log.scrollTop = log.scrollHeight;
   }
 
@@ -5147,6 +6236,7 @@
   }
 
   function paint() {
+    if (!isCurrent()) return;
     const host = document.querySelector('[data-cmd-body]');
     if (!host) return;
     // 工作流 / Chat / 记忆体 / Skill 需要更大的画布：隐藏右栏指令台，主区占满
@@ -5156,13 +6246,20 @@
       state.panel === 'memory' ||
       state.panel === 'skills' ||
       state.panel === 'mcp' ||
-      state.panel === 'logs';
-    host.className = 'cmd-body' + (wide ? ' cmd-body--wide' : '');
-    host.innerHTML = `${railHtml()}<section class="cmd-main" data-cmd-main>${mainHtml()}</section>${wide ? '' : dockHtml()}`;
+      state.panel === 'logs' ||
+      state.panel === 'config';
+    host.className = 'cmd-body' + (EMBEDDED ? ' cmd-body--embedded' : '') + (wide ? ' cmd-body--wide' : '')
+      + (!wide && state.scout && state.scout.dockCollapsed ? ' cmd-body--dock-collapsed' : '');
+    // 内嵌模式不渲染内部全局左轨（主窗口侧边栏已经是那套图标轨道）
+    host.innerHTML = `${EMBEDDED ? '' : railHtml()}<section class="cmd-main" data-cmd-main>${mainHtml()}</section>${wide ? '' : dockHtml()}`;
+    // 顶栏页签高亮 / 模型态 / ☰ 菜单随状态变化同步刷新
+    const scope = host.closest('.cmd-page') || document;
+    const top = scope.querySelector('.cmd-top');
+    if (top) top.outerHTML = topHtml();
     wireDynamic();
     wireWorkflow();
     wireSkillToolGroups();
-    const log = document.querySelector('[data-cmd-chat-log]');
+    const log = scope.querySelector('[data-cmd-chat-log]');
     if (log) log.scrollTop = log.scrollHeight;
   }
 
@@ -5190,18 +6287,40 @@
         });
       }
     });
+
+    // 选品 Agent：任务发起时间筛选（只重绘右栏 dock，不动左栏候选池）
+    const scoutRange = root.querySelector('[data-scout-range]');
+    if (scoutRange) {
+      scoutRange.addEventListener('change', () => {
+        state.scout.taskRange = scoutRange.value;
+        state.scout.dockPage = 1;
+        const dock = root.querySelector('.cmd-scout-dock');
+        if (dock) dock.outerHTML = scoutDockHtml();
+        wireDynamic();
+      });
+    }
+
+    // 选品 Agent：候选池列表头部筛选（change 触发，避免搜索框每敲一键就请求）
+    root.querySelectorAll('[data-scout-filter]').forEach((el) => {
+      const key = el.dataset.scoutFilter;
+      el.addEventListener('change', () => {
+        state.scout.candFilters[key] = el.value;
+        if (key === 'task') state.scout.activeTaskId = el.value === 'all' ? null : el.value;
+        scoutLoadCandidates();
+      });
+    });
   }
 
   /* ------------------------------ 页面注册 ------------------------------ */
 
   WB.commanderPage = {
-    title: '指挥官管理界面',
-    subtitle: '任务编排 · 流水线推进 · 协同指令',
+    title: IS_COMMANDER ? '指挥官管理界面' : agentDisplayName() + '操作界面',
+    subtitle: IS_COMMANDER ? '任务编排 · 流水线推进 · 协同指令' : 'Agent 操作 · 任务推进 · 协同指令',
 
     render() {
       return `<div class="cmd-page">
         ${topHtml()}
-        <div class="cmd-body" data-cmd-body>${railHtml()}<section class="cmd-main" data-cmd-main>${mainHtml()}</section>${dockHtml()}</div>
+        <div class="cmd-body${EMBEDDED ? ' cmd-body--embedded' : ''}" data-cmd-body>${EMBEDDED ? '' : railHtml()}<section class="cmd-main" data-cmd-main>${mainHtml()}</section>${dockHtml()}</div>
       </div>`;
     },
 
@@ -5232,6 +6351,76 @@
       page.addEventListener('click', async (e) => {
         if (!e.target.closest('.cw-input-wrap')) closeCwMenu();
         if (!e.target.closest('[data-cmd-model-picker]')) closeCmdModelMenu();
+
+        /* ---------- 草稿顶栏：点空白处收起浮层 ---------- */
+        if (!e.target.closest('[data-cmd-agent-picker]')) {
+          const am = page.querySelector('[data-cmd-agent-menu]');
+          if (am) am.hidden = true;
+        }
+        if (!e.target.closest('[data-cmd-top-menu]')) {
+          const mp = page.querySelector('[data-cmd-menu-pop]');
+          if (mp) mp.hidden = true;
+        }
+
+        if (e.target.closest('[data-cmd-agent-toggle]')) {
+          const m = page.querySelector('[data-cmd-agent-menu]');
+          const b = page.querySelector('[data-cmd-agent-toggle]');
+          if (m) {
+            const willOpen = m.hidden;
+            m.hidden = !willOpen;
+            if (b) b.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+          }
+          return;
+        }
+        const agentPick = e.target.closest('[data-cmd-agent-pick]');
+        if (agentPick) {
+          const key = agentPick.dataset.cmdAgentPick;
+          closeTopMenus();
+          if (key === AGENT_KEY) return;
+          if (EMBEDDED) {
+            // 内嵌：换 hash，让主窗口按新 agent key 重新执行本模块（身份与布局一起重置）
+            location.hash = '#/agent-ops?agent=' + encodeURIComponent(key);
+            return;
+          }
+          const bridge = window.workbench;
+          if (bridge && typeof bridge.openAgentOps === 'function') {
+            // 兼容入口已统一为主窗口内导航，不会弹出新窗口
+            bridge.openAgentOps(key);
+            if (typeof bridge.close === 'function') bridge.close();
+          } else {
+            location.href = 'agent-ops.html?agent=' + encodeURIComponent(key);
+          }
+          return;
+        }
+        if (e.target.closest('[data-cmd-menu-toggle]')) {
+          const m = page.querySelector('[data-cmd-menu-pop]');
+          const b = page.querySelector('[data-cmd-menu-toggle]');
+          if (m) {
+            const willOpen = m.hidden;
+            m.hidden = !willOpen;
+            if (b) b.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+          }
+          return;
+        }
+        const globalNav = e.target.closest('[data-global-nav]');
+        if (globalNav) {
+          closeTopMenus();
+          const id = globalNav.dataset.globalNav;
+          if (EMBEDDED && typeof WB.go === 'function') {
+            WB.go(id);
+            return;
+          }
+          const bridge = window.workbench;
+          if (bridge && typeof bridge.navigateMain === 'function') {
+            bridge.navigateMain('#/' + id);
+          } else if (typeof WB.go === 'function') {
+            WB.go(id);
+          } else {
+            toast('请在主窗口中打开「' + id + '」', 'info');
+          }
+          return;
+        }
+
         const userToggle = e.target.closest('[data-user-menu-toggle]');
         if (userToggle) {
           e.preventDefault();
@@ -5261,8 +6450,9 @@
         }
         if (!e.target.closest('[data-user-menu]')) closeUserMenu();
         if (e.target.closest('[data-cmd-back]')) {
-          if (typeof WB.commanderBack === 'function') WB.commanderBack();
-          else WB.go('agents');
+          if (EMBEDDED && typeof WB.go === 'function') WB.go('agents');
+          else if (typeof WB.commanderBack === 'function') WB.commanderBack();
+          else if (typeof WB.go === 'function') WB.go('agents');
           return;
         }
         if (e.target.closest('[data-cmd-model-toggle]')) {
@@ -5286,11 +6476,16 @@
           const action = winBtn.dataset.cmdWin;
           if (action === 'minimize') bridge.minimize();
           else if (action === 'maximize') bridge.toggleMaximize();
-          else if (action === 'close') bridge.close();
+          else if (action === 'close') {
+            // 内嵌模式绝不能关掉整个主窗口
+            if (EMBEDDED && typeof WB.go === 'function') WB.go('agents');
+            else bridge.close();
+          }
           return;
         }
         const panelBtn = e.target.closest('[data-cmd-panel]');
         if (panelBtn) {
+          closeTopMenus();
           state.panel = panelBtn.dataset.cmdPanel;
           // 从任务详情切走：回到列表视图
           state.view = 'list';
@@ -5797,6 +6992,69 @@
           openAddMemoryModal();
           return;
         }
+        // 选品 Agent 运行台交互
+        const scoutTab = e.target.closest('[data-scout-origin]');
+        if (scoutTab) {
+          state.scout.taskOrigin = scoutTab.dataset.scoutOrigin;
+          state.scout.activeTaskId = null;
+          state.scout.candFilters.task = 'all';
+          state.scout.candidates = [];
+          state.scout.candidatesLoaded = false;
+          state.scout.candPage = 1;
+          state.scout.dockPage = 1;
+          content();
+          scoutLoadCandidates();
+          return;
+        }
+        if (e.target.closest('[data-scout-new-task]')) {
+          scoutCreatePersonalTask();
+          return;
+        }
+        const scoutTaskRow = e.target.closest('[data-scout-task]');
+        if (scoutTaskRow) {
+          scoutSelectTask(scoutTaskRow.dataset.scoutTask);
+          return;
+        }
+        if (e.target.closest('[data-scout-fb-dismiss]')) {
+          state.scout.categoryFallback = null;
+          paint();
+          return;
+        }
+        if (e.target.closest('[data-scout-refresh-candidates]')) {
+          await scoutLoadCandidates();
+          return;
+        }
+        if (e.target.closest('[data-scout-filter-reset]')) {
+          scoutResetFilters();
+          return;
+        }
+        const scoutReject = e.target.closest('[data-scout-reject]');
+        if (scoutReject) {
+          await scoutRejectCandidate(scoutReject.dataset.scoutReject);
+          return;
+        }
+        const scoutDetail = e.target.closest('[data-scout-detail]');
+        if (scoutDetail) {
+          scoutCandidateDetail(scoutDetail.dataset.scoutDetail);
+          return;
+        }
+        const scoutPage = e.target.closest('[data-scout-page]');
+        if (scoutPage) {
+          state.scout.candPage = Number(scoutPage.dataset.scoutPage) || 1;
+          content();
+          return;
+        }
+        const scoutDockPage = e.target.closest('[data-scout-dock-page]');
+        if (scoutDockPage) {
+          state.scout.dockPage = Number(scoutDockPage.dataset.scoutDockPage) || 1;
+          content();
+          return;
+        }
+        if (e.target.closest('[data-scout-dock-toggle]')) {
+          state.scout.dockCollapsed = !state.scout.dockCollapsed;
+          paint();
+          return;
+        }
         const chip = e.target.closest('[data-cmd-chip]');
         if (chip) {
           const input = page.querySelector('[data-cmd-dock-input]');
@@ -6085,8 +7343,17 @@
         paint();
         const top = page.querySelector('.cmd-top');
         if (top) top.outerHTML = topHtml();
+        // 选品运行台：默认加载全部候选池（不等点选任务）
+        if (IS_SCOUT) {
+          state.scout.candFilters.task = 'all';
+          state.scout.activeTaskId = null;
+          await scoutLoadCandidates();
+        }
         paint();
       });
     },
   };
+
+  // agent-ops.html?agent=scout 复用同一套管理界面
+  WB.agentOpsPage = WB.commanderPage;
 })();

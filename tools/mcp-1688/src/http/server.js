@@ -14,7 +14,7 @@ import http from 'node:http';
 
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 
-import { AUTH, HTTP, LEDGER, LIMITS } from '../config.js';
+import { AUTH, HTTP, LEDGER, LIMITS, TRANSPORT } from '../config.js';
 import {
   ContractError,
   ERROR_CODES,
@@ -27,10 +27,11 @@ import {
 import { SERVER_INFO } from '../core/envelope.js';
 import { createMcpServer, resolveTraceId, TRACE_HEADER } from '../mcp/server.js';
 import { decodeShopCredential } from '../security/credentials.js';
-import { createAuth } from './auth.js';
+import { createAuth, isLoopbackAddress } from './auth.js';
 
 export const MCP_PATH = '/mcp';
 export const HEALTH_PATH = '/healthz';
+export const RELOAD_EXTENSION_PATH = '/reload-extension';
 export const PROTOCOL_HEADER = 'mcp-protocol-version';
 export const SHOP_CREDENTIAL_HEADER = 'x-shop-credential';
 export const INCLUDE_GENERIC_HEADER = 'x-mcp-include-generic';
@@ -89,15 +90,29 @@ function getPathname(req) {
   }
 }
 
+function writeJson(res, httpStatus, payload, traceId = null) {
+  if (res.headersSent) return;
+  const text = JSON.stringify(payload);
+  res.writeHead(httpStatus, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(text),
+    'cache-control': 'no-store',
+    ...(traceId ? { [TRACE_HEADER]: traceId } : {}),
+  });
+  res.end(text);
+}
+
 /**
  * @param {object} o
  * @param {object} [o.adapters] 已创建的适配器（缺省由调用方在 index.js 注入）
  * @param {object} o.ledger 幂等账本（openLedger 返回值）
  * @param {object} o.credentials 凭证注册表（createCredentialRegistry 返回值）
  * @param {object} [o.auth] 覆盖内部创建的 HMAC 校验器（测试注入）
+ * @param {object} [o.bridge] WebSocket 扩展桥接器
+ * @param {object} [o.transport] 传输路由实例（extension / playwright / auto）
  * @param {object} [o.logger] console 兼容日志器
  */
-export function createHttpServer({ adapters, ledger, credentials, auth, logger = console } = {}) {
+export function createHttpServer({ adapters, ledger, credentials, auth, bridge = null, transport = null, logger = console } = {}) {
   if (!ledger) throw new TypeError('createHttpServer 需要 ledger');
   if (!credentials) throw new TypeError('createHttpServer 需要 credentials');
   if (!adapters) throw new TypeError('createHttpServer 需要 adapters');
@@ -111,6 +126,24 @@ export function createHttpServer({ adapters, ledger, credentials, auth, logger =
       nonceTtlSec: AUTH.nonceTtlSec,
       loopbackBypass: AUTH.loopbackBypass,
     });
+
+  function defaultExtensionState() {
+    return {
+      connected: false,
+      clientCount: 0,
+      clientId: null,
+      extensionVersion: null,
+      lastSeenAt: null,
+      connectedAt: null,
+      reason: adapters.mode === 'mock' ? 'mock 模式未使用扩展桥' : '未启用扩展桥',
+      wsPath: TRANSPORT.wsPath,
+      tabs: [],
+      pending: 0,
+      queued: 0,
+      running: null,
+      generation: 0,
+    };
+  }
 
   /** 进程级运行态：并发计数 + 健康快照所需数据（callTool 会读写 active） */
   const state = { active: 0 };
@@ -126,6 +159,20 @@ export function createHttpServer({ adapters, ledger, credentials, auth, logger =
     toolTimeoutMs: LIMITS.toolTimeoutMs,
     retentionDays: LEDGER.retentionDays,
     adapterMode: adapters.mode || 'unknown',
+    get transport() {
+      if (adapters.mode === 'mock') return 'mock';
+      return transport?.mode || TRANSPORT.mode || 'extension';
+    },
+    get effectiveTransport() {
+      if (adapters.mode === 'mock') return 'mock';
+      if (typeof transport?.effectiveMode === 'function') return transport.effectiveMode();
+      const mode = transport?.mode || TRANSPORT.mode || 'extension';
+      if (mode === 'auto') return bridge?.state?.().connected ? 'extension' : 'playwright';
+      return mode;
+    },
+    get extension() {
+      return bridge ? bridge.state() : defaultExtensionState();
+    },
     get uptimeMs() {
       return Date.now() - startedAt;
     },
@@ -143,6 +190,9 @@ export function createHttpServer({ adapters, ledger, credentials, auth, logger =
 
   /** healthz 结果缓存 500ms：高频探活不反复扫账本表 */
   let healthCache = null;
+  const unsubBridge = bridge?.onStateChange?.(() => {
+    healthCache = null;
+  });
 
   function healthPayload() {
     const now = Date.now();
@@ -162,6 +212,9 @@ export function createHttpServer({ adapters, ledger, credentials, auth, logger =
       uptimeMs: now - startedAt,
       startedAt: new Date(startedAt).toISOString(),
       mode: stats.adapterMode,
+      transport: stats.transport,
+      effectiveTransport: stats.effectiveTransport,
+      extension: stats.extension,
       // 鉴权口径（只暴露 keyId，不暴露 secret）：便于平台侧核对握手配置
       auth: {
         mode: authKeyIds.length ? 'hmac' : 'open',
@@ -176,6 +229,29 @@ export function createHttpServer({ adapters, ledger, credentials, auth, logger =
     };
     healthCache = { at: now, payload };
     return payload;
+  }
+
+  async function handleReloadExtension(req, res, traceId) {
+    if (req.method !== 'POST') {
+      res.setHeader('allow', 'POST');
+      writeJson(res, 405, { ok: false, error: `${RELOAD_EXTENSION_PATH} 只支持 POST` }, traceId);
+      return;
+    }
+    if (!isLoopbackAddress(req.socket?.remoteAddress)) {
+      writeJson(res, 403, { ok: false, error: '仅允许本机回环调用 /reload-extension' }, traceId);
+      return;
+    }
+    if (!bridge || !bridge.state().connected) {
+      writeJson(res, 502, { ok: false, error: '扩展未连接，无法重载' }, traceId);
+      return;
+    }
+    try {
+      const result = await bridge.call('reload_extension', {}, { timeoutMs: 5000, bypassCooldown: true });
+      healthCache = null;
+      writeJson(res, 200, { ok: true, result }, traceId);
+    } catch (e) {
+      writeJson(res, 502, { ok: false, error: e?.message || String(e) }, traceId);
+    }
   }
 
   async function handleHealth(req, res, traceId) {
@@ -321,8 +397,13 @@ export function createHttpServer({ adapters, ledger, credentials, auth, logger =
       return;
     }
 
+    if (pathname === RELOAD_EXTENSION_PATH) {
+      await handleReloadExtension(req, res, traceId);
+      return;
+    }
+
     if (pathname !== MCP_PATH) {
-      sendJsonRpcError(res, 404, ERROR_CODES.INVALID_PARAMS, `未知路径：${pathname}（可用：POST ${MCP_PATH}、GET ${HEALTH_PATH}）`, {
+      sendJsonRpcError(res, 404, ERROR_CODES.INVALID_PARAMS, `未知路径：${pathname}（可用：POST ${MCP_PATH}、GET ${HEALTH_PATH}、POST ${RELOAD_EXTENSION_PATH}）`, {
         traceId,
       });
       return;
@@ -339,6 +420,15 @@ export function createHttpServer({ adapters, ledger, credentials, auth, logger =
     await handleMcpPost(req, res, traceId);
   });
 
+  server.on('upgrade', (req, socket, head) => {
+    if (!bridge) {
+      socket.write('HTTP/1.1 426 Upgrade Required\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    bridge.handleUpgrade(req, socket, head);
+  });
+
   // 大请求体兜底：不要在 Node 层默认 headersTimeout 下静默挂起
   server.headersTimeout = 20_000;
   server.requestTimeout = Math.max(HTTP.maxBodyBytes > 0 ? 120_000 : 0, 120_000);
@@ -347,6 +437,10 @@ export function createHttpServer({ adapters, ledger, credentials, auth, logger =
     server,
     stats,
     verifier,
+    bridge,
+    invalidateHealthCache() {
+      healthCache = null;
+    },
     /** 启动监听；port=0 时由系统分配（测试用） */
     listen({ host = HTTP.host, port = HTTP.port } = {}) {
       return new Promise((resolve, reject) => {
@@ -360,9 +454,12 @@ export function createHttpServer({ adapters, ledger, credentials, auth, logger =
     },
     async close() {
       healthCache = null;
+      unsubBridge?.();
       verifier.close?.();
       if (!server.listening) return;
-      await new Promise((resolve) => server.close(() => resolve()));
+      const closing = new Promise((resolve) => server.close(() => resolve()));
+      server.closeIdleConnections?.();
+      await closing;
     },
   };
 }

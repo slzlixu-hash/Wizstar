@@ -37,6 +37,28 @@ public sealed class FakeMcpServer : IDisposable
 
     public int HealthProbeCount;
     public int InitializeCount;
+    public int InitializeDelayMs { get; set; }
+    public bool RequireActiveSession { get; set; }
+    public int StaleSessionHttpStatusCode { get; set; } = 404;
+
+    private readonly HashSet<string> _activeSessions = new(StringComparer.Ordinal);
+    private int _sessionSeq;
+
+    public void ResetSessions()
+    {
+        lock (_activeSessions)
+        {
+            _activeSessions.Clear();
+        }
+    }
+
+    public List<(string EndpointOrMethod, string? ShopCredential)> CapturedShopCredentials { get; } = [];
+    public string? LastToolCallArgumentsJson { get; private set; }
+    public string? CustomToolCallResponseJson { get; set; }
+    public string? CustomToolCallErrorJson { get; set; }
+    public int? CustomToolCallHttpStatusCode { get; set; }
+    public string? CustomToolCallRawHttpBody { get; set; }
+    public string? CustomToolCallSseBody { get; set; }
 
     public void Start()
     {
@@ -75,6 +97,16 @@ public sealed class FakeMcpServer : IDisposable
         if (request.HttpMethod == "GET" && request.Url!.AbsolutePath == "/mcpdemo/healthz")
         {
             Interlocked.Increment(ref HealthProbeCount);
+            lock (CapturedShopCredentials)
+            {
+                CapturedShopCredentials.Add(("GET /healthz", request.Headers["X-Shop-Credential"]));
+            }
+            if (!VerifyAuth(request, string.Empty))
+            {
+                Interlocked.Increment(ref AuthFailCount);
+                await WriteJsonAsync(response, 401, new { error = new { code = 41001, message = "healthz 鉴权失败" } });
+                return;
+            }
             await WriteJsonAsync(response, 200, new { status = "ok" });
             return;
         }
@@ -92,6 +124,11 @@ public sealed class FakeMcpServer : IDisposable
         var id = root.TryGetProperty("id", out var idNode) ? idNode.GetInt64() : (long?)null;
         var method = root.TryGetProperty("method", out var methodNode) ? methodNode.GetString() : "";
 
+        lock (CapturedShopCredentials)
+        {
+            CapturedShopCredentials.Add((method ?? string.Empty, request.Headers["X-Shop-Credential"]));
+        }
+
         if (!VerifyAuth(request, body))
         {
             Interlocked.Increment(ref AuthFailCount);
@@ -107,7 +144,16 @@ public sealed class FakeMcpServer : IDisposable
         switch (method)
         {
             case "initialize":
+                if (InitializeDelayMs > 0)
+                {
+                    await Task.Delay(InitializeDelayMs);
+                }
                 Interlocked.Increment(ref InitializeCount);
+                var sessionId = $"fake-session-{Interlocked.Increment(ref _sessionSeq)}";
+                lock (_activeSessions)
+                {
+                    _activeSessions.Add(sessionId);
+                }
                 await WriteJsonAsync(response, 200, new
                 {
                     jsonrpc = "2.0",
@@ -118,7 +164,7 @@ public sealed class FakeMcpServer : IDisposable
                         capabilities = new { tools = new { } },
                         serverInfo = new { name = "fake-server", version = "9.9.9" }
                     }
-                }, new Dictionary<string, string> { ["Mcp-Session-Id"] = "fake-session-1" });
+                }, new Dictionary<string, string> { ["Mcp-Session-Id"] = sessionId });
                 break;
 
             case "notifications/initialized":
@@ -127,34 +173,103 @@ public sealed class FakeMcpServer : IDisposable
                 break;
 
             case "tools/list":
-                await WriteJsonAsync(response, 200, new
+            case "tools/call":
+                if (RequireActiveSession)
                 {
-                    jsonrpc = "2.0",
-                    id,
-                    result = new
+                    var reqSession = request.Headers["Mcp-Session-Id"];
+                    bool active;
+                    lock (_activeSessions)
                     {
-                        tools = new object[]
+                        active = !string.IsNullOrWhiteSpace(reqSession) && _activeSessions.Contains(reqSession);
+                    }
+                    if (!active)
+                    {
+                        if (StaleSessionHttpStatusCode == 404)
                         {
-                            new Dictionary<string, object?>
+                            await WriteJsonAsync(response, 404, new { jsonrpc = "2.0", id, error = new { code = -32002, message = "Session not found" } });
+                        }
+                        else
+                        {
+                            await WriteJsonAsync(response, 200, new { jsonrpc = "2.0", id, error = new { code = -32002, message = "Session expired" } });
+                        }
+                        break;
+                    }
+                }
+                if (method == "tools/list")
+                {
+                    await WriteJsonAsync(response, 200, new
+                    {
+                        jsonrpc = "2.0",
+                        id,
+                        result = new
+                        {
+                            tools = new object[]
                             {
-                                ["name"] = "get_fake_status",
-                                ["description"] = "假只读工具",
-                                ["x-risk"] = "read",
-                                ["inputSchema"] = JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{}}""")
-                            },
-                            new Dictionary<string, object?>
-                            {
-                                ["name"] = "update_fake_record",
-                                ["description"] = "假写工具",
-                                ["inputSchema"] = JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{}}""")
+                                new Dictionary<string, object?>
+                                {
+                                    ["name"] = "get_fake_status",
+                                    ["description"] = "假只读工具",
+                                    ["x-risk"] = "read",
+                                    ["inputSchema"] = JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{}}""")
+                                },
+                                new Dictionary<string, object?>
+                                {
+                                    ["name"] = "update_fake_record",
+                                    ["description"] = "假写工具",
+                                    ["inputSchema"] = JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{}}""")
+                                }
                             }
                         }
-                    }
-                });
-                break;
+                    });
+                    break;
+                }
 
-            case "tools/call":
-                var toolName = root.GetProperty("params").GetProperty("name").GetString();
+                var callParams = root.GetProperty("params");
+                var toolName = callParams.GetProperty("name").GetString();
+                LastToolCallArgumentsJson = callParams.TryGetProperty("arguments", out var argsEl)
+                    ? argsEl.GetRawText()
+                    : null;
+                if (!string.IsNullOrEmpty(CustomToolCallSseBody))
+                {
+                    var sseBytes = Encoding.UTF8.GetBytes(CustomToolCallSseBody);
+                    response.StatusCode = 200;
+                    response.ContentType = "text/event-stream; charset=utf-8";
+                    response.ContentLength64 = sseBytes.Length;
+                    await response.OutputStream.WriteAsync(sseBytes);
+                    response.Close();
+                    break;
+                }
+                if (CustomToolCallHttpStatusCode.HasValue && !string.IsNullOrEmpty(CustomToolCallRawHttpBody))
+                {
+                    var rawBytes = Encoding.UTF8.GetBytes(CustomToolCallRawHttpBody);
+                    response.StatusCode = CustomToolCallHttpStatusCode.Value;
+                    response.ContentType = "application/json; charset=utf-8";
+                    response.ContentLength64 = rawBytes.Length;
+                    await response.OutputStream.WriteAsync(rawBytes);
+                    response.Close();
+                    break;
+                }
+                if (!string.IsNullOrEmpty(CustomToolCallErrorJson))
+                {
+                    await WriteJsonAsync(response, 200, new
+                    {
+                        jsonrpc = "2.0",
+                        id,
+                        result = new
+                        {
+                            isError = true,
+                            content = new object[]
+                            {
+                                new { type = "text", text = CustomToolCallErrorJson }
+                            }
+                        }
+                    });
+                    break;
+                }
+
+                var textPayload = !string.IsNullOrEmpty(CustomToolCallResponseJson)
+                    ? CustomToolCallResponseJson
+                    : $$"""{"success":true,"data":{"tool":"{{toolName}}"},"traceId":"t-1","replayed":false}""";
                 await WriteJsonAsync(response, 200, new
                 {
                     jsonrpc = "2.0",
@@ -163,7 +278,7 @@ public sealed class FakeMcpServer : IDisposable
                     {
                         content = new object[]
                         {
-                            new { type = "text", text = $$"""{"success":true,"data":{"tool":"{{toolName}}"},"traceId":"t-1","replayed":false}""" }
+                            new { type = "text", text = textPayload }
                         }
                     }
                 });
@@ -479,5 +594,172 @@ public class McpJsonRpcClientTests : IDisposable
 
         Assert.Equal(2, (await client.ListToolsAsync()).Count);
         Assert.Equal(0, server.AuthFailCount);
+    }
+
+    [Fact]
+    public async Task CallTool_SendsXShopCredentialOnlyOnToolsCallHeader_NeverInInitializeListHealthOrArgs()
+    {
+        var client = CreateClient();
+        const string credential = "eyJhcHBJZCI6Ind4X3Rlc3QiLCJhcHBTZWNyZXQiOiJzZWNyZXRfdGVzdCJ9";
+
+        Assert.True(await client.HealthProbeAsync());
+        var tools = await client.ListToolsAsync();
+        Assert.Equal(2, tools.Count);
+
+        var raw = await client.CallToolAsync("get_fake_status", """{"page":1}""", credential);
+        Assert.Contains("\"success\":true", raw);
+
+        Assert.NotNull(_server.LastToolCallArgumentsJson);
+        Assert.DoesNotContain(credential, _server.LastToolCallArgumentsJson!);
+        Assert.DoesNotContain("appSecret", _server.LastToolCallArgumentsJson!);
+
+        Assert.Contains(_server.CapturedShopCredentials, x => x.EndpointOrMethod == "GET /healthz" && x.ShopCredential is null);
+        Assert.Contains(_server.CapturedShopCredentials, x => x.EndpointOrMethod == "initialize" && x.ShopCredential is null);
+        Assert.Contains(_server.CapturedShopCredentials, x => x.EndpointOrMethod == "notifications/initialized" && x.ShopCredential is null);
+        Assert.Contains(_server.CapturedShopCredentials, x => x.EndpointOrMethod == "tools/list" && x.ShopCredential is null);
+        Assert.Contains(_server.CapturedShopCredentials, x => x.EndpointOrMethod == "tools/call" && x.ShopCredential == credential);
+    }
+
+    [Fact]
+    public async Task T5_05_HealthProbe_SignsGetRequestWithHmacMethod()
+    {
+        using var server = new FakeMcpServer(hmacSecret: "health-secret");
+        server.Start();
+
+        var validConfig = new McpServiceConfig
+        {
+            Id = "fake",
+            Transport = "http",
+            Url = server.BaseUrl,
+            AuthType = McpAuthTypes.Hmac,
+            AuthKeyId = "wizstar",
+            AuthSecret = "health-secret"
+        };
+        var validClient = new McpJsonRpcClient("fake", validConfig, _http, _logger);
+        Assert.True(await validClient.HealthProbeAsync());
+        Assert.Equal(0, server.AuthFailCount);
+
+        var wrongConfig = new McpServiceConfig
+        {
+            Id = "fake",
+            Transport = "http",
+            Url = server.BaseUrl,
+            AuthType = McpAuthTypes.Hmac,
+            AuthKeyId = "wizstar",
+            AuthSecret = "wrong-secret"
+        };
+        var wrongClient = new McpJsonRpcClient("fake", wrongConfig, _http, _logger);
+        Assert.False(await wrongClient.HealthProbeAsync());
+        Assert.Equal(1, server.AuthFailCount);
+    }
+
+    [Fact]
+    public async Task T5_06_ConcurrentConnectAsyncSharesSingleHandshake_AndStaleSessionAutoReinitializes()
+    {
+        using var server = new FakeMcpServer
+        {
+            InitializeDelayMs = 40,
+            RequireActiveSession = true,
+            StaleSessionHttpStatusCode = 404,
+        };
+        server.Start();
+
+        var config = new McpServiceConfig { Id = "fake", Transport = "http", Url = server.BaseUrl };
+        var client = new McpJsonRpcClient("fake", config, _http, _logger);
+
+        // 1) 6 路并发 ConnectAsync 只能触发 1 次 initialize
+        var results = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => client.ConnectAsync()));
+        Assert.Equal(1, server.InitializeCount);
+        Assert.All(results, r => Assert.Equal("fake-server", r.ServerName));
+        Assert.True(client.IsInitialized);
+
+        // 2) 清空服务端会话（模拟 MCP 重启）-> HTTP 404 触发自动重置与单次重握手并成功
+        server.ResetSessions();
+        var resAfter404 = await client.CallToolAsync("get_fake_status", "{}");
+        Assert.Contains("\"success\":true", resAfter404);
+        Assert.Equal(2, server.InitializeCount);
+        Assert.True(client.IsInitialized);
+
+        // 3) JSON-RPC -32002 会话失效同样自动恢复
+        server.StaleSessionHttpStatusCode = 200;
+        server.ResetSessions();
+        var resAfter32002 = await client.CallToolAsync("get_fake_status", "{}");
+        Assert.Contains("\"success\":true", resAfter32002);
+        Assert.Equal(3, server.InitializeCount);
+    }
+
+    [Fact]
+    public async Task T5_07_StringOrNullJsonRpcId_DoesNotThrowInvalidOperationException()
+    {
+        var client = CreateClient();
+        await client.ConnectAsync();
+
+        // 1) application/json 字符串 id
+        _server.CustomToolCallHttpStatusCode = 200;
+        _server.CustomToolCallRawHttpBody = """{"jsonrpc":"2.0","id":"req-str-1","result":{"content":[{"type":"text","text":"{}"}]}}""";
+        var exJsonStr = await Assert.ThrowsAsync<McpProtocolException>(() => client.CallToolAsync("get_fake_status", "{}"));
+        Assert.Contains("req-str-1", exJsonStr.Message);
+
+        // 2) application/json null id + error
+        _server.CustomToolCallRawHttpBody = """{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request"}}""";
+        var exJsonNull = await Assert.ThrowsAsync<McpProtocolException>(() => client.CallToolAsync("get_fake_status", "{}"));
+        Assert.Equal(-32600, exJsonNull.Code);
+
+        // 3) text/event-stream 字符串 id 与 null id error
+        _server.CustomToolCallHttpStatusCode = null;
+        _server.CustomToolCallRawHttpBody = null;
+        _server.CustomToolCallSseBody = "data: {\"jsonrpc\":\"2.0\",\"id\":\"req-str-1\",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{}\"}]}}\n\n";
+        var exSseStr = await Assert.ThrowsAsync<McpProtocolException>(() => client.CallToolAsync("get_fake_status", "{}"));
+        Assert.IsType<McpProtocolException>(exSseStr);
+
+        _server.CustomToolCallSseBody = "data: {\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32602,\"message\":\"Bad Params\"}}\n\n";
+        var exSseNull = await Assert.ThrowsAsync<McpProtocolException>(() => client.CallToolAsync("get_fake_status", "{}"));
+        Assert.Equal(-32602, exSseNull.Code);
+    }
+
+    [Fact]
+    public async Task GAP06_ConcurrentDisposeDuringConnectAsync_DoesNotThrowSemaphoreSlimObjectDisposed()
+    {
+        using var server = new FakeMcpServer { InitializeDelayMs = 80 };
+        server.Start();
+
+        var config = new McpServiceConfig { Id = "fake", Transport = "http", Url = server.BaseUrl };
+
+        for (int iter = 0; iter < 5; iter++)
+        {
+            var client = new McpJsonRpcClient("fake", config, _http, _logger);
+            var connectTasks = Enumerable.Range(0, 4)
+                .Select(_ => Task.Run(async () =>
+                {
+                    try
+                    {
+                        await client.ConnectAsync();
+                        return (Exception?)null;
+                    }
+                    catch (Exception ex)
+                    {
+                        return ex;
+                    }
+                }))
+                .ToArray();
+
+            await Task.Delay(25);
+            client.Dispose();
+            client.Dispose(); // 重复 Dispose 必须幂等
+
+            var exceptions = await Task.WhenAll(connectTasks);
+            foreach (var ex in exceptions)
+            {
+                if (ex is null) continue;
+                var ode = Assert.IsType<ObjectDisposedException>(ex);
+                Assert.Equal(nameof(McpJsonRpcClient), ode.ObjectName);
+                Assert.DoesNotContain("SemaphoreSlim", ode.Message, StringComparison.OrdinalIgnoreCase);
+            }
+
+            var postEx = await Assert.ThrowsAsync<ObjectDisposedException>(() => client.ConnectAsync());
+            Assert.Equal(nameof(McpJsonRpcClient), postEx.ObjectName);
+            var listEx = await Assert.ThrowsAsync<ObjectDisposedException>(() => client.ListToolsAsync());
+            Assert.Equal(nameof(McpJsonRpcClient), listEx.ObjectName);
+        }
     }
 }

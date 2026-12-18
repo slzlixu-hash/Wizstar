@@ -22,11 +22,30 @@ public static class DbInitializer
         typeof(SysUser),
         // 商品立项主表：工作流字段（pipeline_id/current_stage/stage_status/stage_note）靠这里补列
         typeof(SkuProject),
+        // 选品候选池（漏斗顶部）：与 sku_project 严格分层，正式上架才写主表
+        typeof(SelectionCandidate),
+        // 候选池供应商报价对比（1688/自有工厂/多平台寻源）与全网在售价分析样本
+        typeof(CandidateSupplierQuote),
+        typeof(CandidateMarketPrice),
         // 长期规则：tags / expires_at / hit_count / sample_count / sync_agent_keys 等自学习字段靠这里补列
         typeof(AgentMemory),
         // 本地知识库：enabled 启停字段靠这里补列
         typeof(AgentKnowledgeItem),
+        // 业务矩阵、货源/素材/规格/刊登/审计、选品批次、MCP 绑定与审计
+        typeof(StoreInstance),
+        typeof(StoreDailyQuota),
+        typeof(SkuSourcing),
+        typeof(SkuMedia),
+        typeof(SkuVariant),
+        typeof(SkuChannelListing),
+        typeof(SkuPipelineAudit),
+        typeof(SelectionBatch),
+        typeof(McpServerBinding),
+        typeof(McpCallAudit),
     ];
+
+    /// <summary>向测试与诊断暴露当前注册的全部 CodeFirst 实体类型。</summary>
+    public static IReadOnlyList<Type> RegisteredEntityTypes => EntityTypes;
 
     /// <summary>用默认连接串直接初始化（供命令行 / 测试使用）。</summary>
     public static void Initialize(string connectionString, Action<string>? log = null)
@@ -38,11 +57,39 @@ public static class DbInitializer
         db.CodeFirst.InitTables(EntityTypes);
         // 既有库由 DbFirst 建表：后加的列会被补成 NOT NULL（无默认值），插入商品会失败。
         // CodeFirst 不会放宽已存在列，这里做一次幂等归一（仅当列存在且 NOT NULL 时 ALTER）。
-        NormalizeNullableColumns(db, "sku_project", "pipeline_id", "current_stage", "stage_status", "stage_note");
+        NormalizeNullableColumns(db, "sku_project",
+            "pipeline_id", "current_stage", "stage_status", "stage_note",
+            "selected_stages_json", "parent_project_no", "task_params_json", "task_prompt");
         // 记忆表由 DbFirst 建表：自学习候选需要 verified_by/verified_at/source_ref 可空
         NormalizeNullableColumns(db, "agent_memory",
             "verified_by", "verified_at", "source_ref", "tags", "expires_at",
             "hit_count", "sample_count", "sync_agent_keys");
+        NormalizeNullableColumns(db, "sys_user", "avatar");
+        NormalizeNullableColumns(db, "selection_candidate",
+            "image_url", "rank_types", "metrics_json", "reject_reason",
+            "ai_review_status", "infringe_risk_level", "infringe_reason",
+            "selling_points_json", "ai_summary", "ai_reviewed_at");
+        NormalizeNullableColumns(db, "store_instance",
+            "app_secret_cipher", "browser_env_id", "settings_json", "last_sync_at");
+        NormalizeNullableColumns(db, "sku_sourcing",
+            "supplier_shop_url", "supplier_offer_url", "factory_score", "dispatch_address", "raw_payload_json");
+        NormalizeNullableColumns(db, "sku_media",
+            "thumbnail_url", "width", "height", "duration_sec");
+        NormalizeNullableColumns(db, "sku_variant",
+            "sku_code", "source_sku_id", "spec_image_url");
+        NormalizeNullableColumns(db, "sku_channel_listing",
+            "online_product_id", "channel_category_id", "channel_title", "online_price",
+            "audit_reject_reason", "published_at", "last_sync_at");
+        NormalizeNullableColumns(db, "sku_pipeline_audit",
+            "operator", "notes", "elapsed_ms");
+        NormalizeNullableColumns(db, "selection_batch",
+            "target_category", "created_by");
+        NormalizeNullableColumns(db, "mcp_server_binding",
+            "description", "endpoint", "api_key_cipher", "authorized_agents_json",
+            "tools_json", "last_connected_at", "last_connect_error");
+        NormalizeNullableColumns(db, "mcp_call_audit",
+            "project_id", "args_json", "approved_by", "approved_at",
+            "response_envelope_json", "elapsed_ms");
         log?.Invoke($"SqlSugar CodeFirst 完成：{string.Join(", ", EntityTypes.Select(t => t.Name))}");
     }
 
@@ -76,6 +123,10 @@ public static class DbInitializer
         ["current_stage"] = "VARCHAR(64)",
         ["stage_status"] = "VARCHAR(32)",
         ["stage_note"] = "VARCHAR(512)",
+        ["selected_stages_json"] = "VARCHAR(1024)",
+        ["parent_project_no"] = "VARCHAR(64)",
+        ["task_params_json"] = "VARCHAR(2000)",
+        ["task_prompt"] = "VARCHAR(1000)",
         ["verified_by"] = "VARCHAR(255)",
         ["verified_at"] = "DATETIME",
         ["source_ref"] = "VARCHAR(255)",
@@ -84,6 +135,66 @@ public static class DbInitializer
         ["hit_count"] = "INT",
         ["sample_count"] = "INT",
         ["sync_agent_keys"] = "VARCHAR(256)",
+        ["avatar"] = "MEDIUMTEXT",
+        // selection_candidate 可空列及 M1 AI 初审列
+        ["image_url"] = "VARCHAR(1024)",
+        ["rank_types"] = "VARCHAR(512)",
+        ["metrics_json"] = "VARCHAR(4000)",
+        ["reject_reason"] = "VARCHAR(128)",
+        ["ai_review_status"] = "VARCHAR(32)",
+        ["infringe_risk_level"] = "VARCHAR(32)",
+        ["infringe_reason"] = "VARCHAR(512)",
+        ["selling_points_json"] = "VARCHAR(2000)",
+        ["ai_summary"] = "VARCHAR(1000)",
+        ["ai_reviewed_at"] = "DATETIME",
+        // store_instance
+        ["app_secret_cipher"] = "VARBINARY(512)",
+        ["browser_env_id"] = "VARCHAR(64)",
+        ["settings_json"] = "JSON",
+        ["last_sync_at"] = "DATETIME",
+        // sku_sourcing
+        ["supplier_shop_url"] = "VARCHAR(512)",
+        ["supplier_offer_url"] = "VARCHAR(512)",
+        ["factory_score"] = "DECIMAL(3,2)",
+        ["dispatch_address"] = "VARCHAR(128)",
+        ["raw_payload_json"] = "JSON",
+        // sku_media
+        ["thumbnail_url"] = "VARCHAR(512)",
+        ["width"] = "INT",
+        ["height"] = "INT",
+        ["duration_sec"] = "INT",
+        // sku_variant
+        ["sku_code"] = "VARCHAR(64)",
+        ["source_sku_id"] = "VARCHAR(64)",
+        ["spec_image_url"] = "VARCHAR(512)",
+        // sku_channel_listing
+        ["online_product_id"] = "VARCHAR(128)",
+        ["channel_category_id"] = "VARCHAR(64)",
+        ["channel_title"] = "VARCHAR(255)",
+        ["online_price"] = "DECIMAL(10,2)",
+        ["audit_reject_reason"] = "VARCHAR(255)",
+        ["published_at"] = "DATETIME",
+        // sku_pipeline_audit
+        ["operator"] = "VARCHAR(64)",
+        ["notes"] = "VARCHAR(512)",
+        ["elapsed_ms"] = "INT",
+        // selection_batch
+        ["target_category"] = "VARCHAR(64)",
+        ["created_by"] = "VARCHAR(64)",
+        // mcp_server_binding
+        ["description"] = "VARCHAR(255)",
+        ["endpoint"] = "VARCHAR(255)",
+        ["api_key_cipher"] = "VARBINARY(512)",
+        ["authorized_agents_json"] = "JSON",
+        ["tools_json"] = "LONGTEXT",
+        ["last_connected_at"] = "DATETIME",
+        ["last_connect_error"] = "VARCHAR(512)",
+        // mcp_call_audit
+        ["project_id"] = "BIGINT",
+        ["args_json"] = "JSON",
+        ["approved_by"] = "VARCHAR(64)",
+        ["approved_at"] = "DATETIME",
+        ["response_envelope_json"] = "LONGTEXT",
     };
 
     /// <summary>information_schema 查询结果。</summary>

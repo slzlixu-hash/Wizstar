@@ -323,6 +323,32 @@ async function main() {
       assert.strictEqual(bridge.state().connected, false);
     });
 
+    await checkAsync('GAP-05: 新连接接管后旧 socket 延迟 emit error 不得拆毁新连接', async () => {
+      const s1 = await connectProbe(port, { tab: 'compass-tab-old' });
+      assert.strictEqual(bridge.state().connected, true);
+      const gen1 = bridge.state().generation;
+
+      const s2 = await connectProbe(port, { tab: 'compass-tab-new' });
+      assert(bridge.state().generation > gen1, '新连接应递增代际');
+      assert.strictEqual(bridge.state().connected, true);
+
+      // 模拟旧 socket 在已被 s2 接管后延迟触发 error / close 事件
+      s1.sock.emit('error', new Error('stale socket reset'));
+      s1.sock.emit('close');
+      await new Promise((r) => setTimeout(r, 40));
+
+      assert.strictEqual(bridge.state().connected, true, '旧 socket error 不得使新连接掉线');
+      const p = bridge.send('PING_CHECK', {});
+      const cmd = await s2.waitFor((f) => f.json && f.json.type === 'CMD' && f.json.action === 'PING_CHECK');
+      s2.reply({ type: 'RESULT', commandId: cmd.json.commandId, generation: cmd.json.generation, payload: { ok: true } });
+      const res = await p;
+      assert.strictEqual(res.ok, true);
+
+      s1.close();
+      s2.close();
+      await waitUntil(() => !bridge.state().connected);
+    });
+
     await checkAsync('未连接时 send 明确拒绝', async () => {
       await assert.rejects(() => bridge.send('X', {}), /探针未连接|安装 MV3/);
     });

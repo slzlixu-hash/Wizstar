@@ -7,6 +7,7 @@ code: product-visual-storyboard
 name: 商品视觉分镜
 description: 为商品主图与短视频生成分镜脚本与卖点结构
 agent: creative
+category: 内容与合规
 enabled: true
 trigger_mode: chat
 allowed_tools: []

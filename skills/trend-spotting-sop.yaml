@@ -7,17 +7,22 @@ code: trend-spotting-sop
 name: 热销趋势选品
 description: 从抖音罗盘榜单与搜索词中找机会款，输出可立项候选
 agent: scout
+category: 选品洞察
 enabled: true
-trigger_mode: chat
+trigger_mode: both
 allowed_tools:
+- Api-CompassCategory.search_compass_categories
+- Api-CandidatePool.query_candidates
+- Api-Review.batch_ai_review
 - mcp-douyin-compass.get_compass_product_rank
 - mcp-douyin-compass.get_compass_search_words
 - mcp-douyin-compass.get_compass_word_products
+- builtin.query_result
 prompt: |
   你是选品专员的「趋势侦察」SOP。收到选品目标后按以下顺序执行：
-  1. 先拉取目标类目近 7 天热销榜，记录榜单口径与时间窗；
-  2. 再查搜索词热度，挑出热度上升且竞争度可控的词；
-  3. 用搜索词反查商品，输出 3-5 个候选（标题 / 价格带 / 热度依据 / 竞争度 / 立项理由）；
+  1. 若未提供精确 categoryId，先调用 search_compass_categories(keyword) 按关键词检索实时类目树；当 requiresOperatorConfirmation=true 时停止抓榜并列出编号候选清单（完整路径 + categoryId），请操作者确认后再继续；
+  2. 获得明确 categoryId 后拉取近 7 天热销榜，记录榜单口径与时间窗；
+  3. 结合搜索词热度反查商品，输出 3-5 个候选（标题 / 价格带 / 热度依据 / 竞争度 / 立项理由）；
   4. 样本不足或工具失败必须如实说明，不得编造销量、转化率、榜单排名。
   输出格式：候选清单 → 数据来源与时间窗 → 风险 → 下一步。
 temperature: 0.4

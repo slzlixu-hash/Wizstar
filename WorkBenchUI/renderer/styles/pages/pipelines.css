@@ -8,7 +8,7 @@
 }
 
 .ph-row-clickable:hover td {
-  background: rgba(124, 160, 214, 0.06);
+  background: rgba(0,0,0,0.033);
 }
 
 .ph-stage .badge {
@@ -22,7 +22,7 @@
   position: fixed;
   inset: 0;
   z-index: 70;
-  background: rgba(3, 7, 15, 0.62);
+  background: rgba(255,255,255,1);
   backdrop-filter: blur(2px);
   animation: wb-fade-in 0.2s ease both;
 }
@@ -38,7 +38,7 @@
   width: 520px;
   max-width: 94vw;
   border-left: 1px solid var(--card-border);
-  background: linear-gradient(180deg, #0c1526 0%, #080e1b 100%);
+  background: none;
   box-shadow: -34px 0 72px -40px rgba(0, 0, 0, 0.95);
   overflow: hidden;
   animation: wb-slide-in-right 0.28s var(--ease) both;
@@ -65,7 +65,7 @@
 .pl-drawer__title {
   font-size: 15.5px;
   font-weight: 650;
-  color: #f2f7ff;
+  color: #334155;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -107,7 +107,7 @@
   padding: 10px 12px;
   border: 1px solid var(--line-soft);
   border-radius: 10px;
-  background: rgba(124, 160, 214, 0.05);
+  background: rgba(0,0,0,0.03);
 }
 
 .pl-summary__stage .badge {
@@ -119,7 +119,7 @@
   border: 1px solid rgba(251, 191, 36, 0.28);
   border-radius: 10px;
   background: rgba(251, 191, 36, 0.07);
-  color: #fcd34d;
+  color: #b45309;
   font-size: 11.5px;
   line-height: 1.6;
 }
@@ -132,7 +132,7 @@
   border: 1px solid rgba(52, 211, 153, 0.3);
   border-radius: 10px;
   background: rgba(52, 211, 153, 0.08);
-  color: #6ee7b7;
+  color: #15803d;
   font-size: 12px;
 }
 
@@ -164,12 +164,12 @@
   padding: 9px 11px;
   border: 1px solid var(--line-soft);
   border-radius: 9px;
-  background: rgba(124, 160, 214, 0.03);
+  background: rgba(0,0,0,0.03);
 }
 
 .pl-step.is-current {
-  border-color: rgba(34, 211, 238, 0.55);
-  background: rgba(34, 211, 238, 0.07);
+  border-color: rgba(41,114,244,0.55);
+  background: rgba(41,114,244,0.07);
 }
 
 .pl-step__no {
@@ -178,15 +178,15 @@
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: rgba(124, 160, 214, 0.14);
+  background: rgba(0,0,0,0.077);
   color: var(--text-2);
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
 }
 
 .pl-step.is-current .pl-step__no {
-  background: rgba(34, 211, 238, 0.22);
-  color: #a5f3fc;
+  background: rgba(41,114,244,0.22);
+  color: #1d5fd4;
 }
 
 .pl-step__main {
@@ -228,7 +228,7 @@
   padding: 12px;
   border: 1px dashed var(--line);
   border-radius: 11px;
-  background: rgba(148, 163, 184, 0.04);
+  background: rgba(0,0,0,0.03);
 }
 
 .pl-panel__title {
@@ -243,9 +243,9 @@
 .pl-rule {
   padding: 8px 10px;
   border-radius: 8px;
-  background: rgba(5, 9, 15, 0.7);
-  border: 1px solid rgba(124, 160, 214, 0.16);
-  color: #a5f3fc;
+  background: rgba(255,255,255,1);
+  border: 1px solid rgba(0,0,0,0.088);
+  color: #1d5fd4;
   font-size: 11px;
   line-height: 1.6;
   word-break: break-all;
@@ -267,7 +267,7 @@
   display: grid;
   place-items: center;
   height: 92px;
-  border: 1px dashed rgba(124, 160, 214, 0.24);
+  border: 1px dashed rgba(0,0,0,0.132);
   border-radius: 9px;
   color: var(--text-3);
   background: rgba(12, 20, 36, 0.5);

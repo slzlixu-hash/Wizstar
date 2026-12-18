@@ -39,6 +39,10 @@ public static class UiEndpoints
                     allowedTools = p.AllowedTools,
                     avatar = p.AvatarName,
                     tone = p.Tone,
+                    category = p.Category,
+                    style = p.Style,
+                    autoLearnSkill = p.AutoLearnSkill,
+                    builtin = p.Builtin,
                     quickPrompts = p.QuickPromptList,
                     systemPromptPreview = p.SystemPrompt.Length > 120
                         ? p.SystemPrompt[..120] + "…"

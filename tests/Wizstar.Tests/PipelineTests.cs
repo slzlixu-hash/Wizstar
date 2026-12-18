@@ -441,6 +441,64 @@ public class PipelinePauseTests
     }
 }
 
+/// <summary>个人任务（选品 Agent 自建）：不挂工作流——没有工序、不能推进/审批，只可终止。</summary>
+public class PipelinePersonalTaskTests
+{
+    private static (PipelineOrchestrator orchestrator, InMemoryPipelineStore store) Create()
+    {
+        var dir = new TempPipelineDir();
+        dir.Write("douyin.yaml", PipelineTestData.DouyinFlow);
+        var catalog = new PipelineCatalog(dir.Path, LoggerFactoryHolder.Create<PipelineCatalog>());
+        var store = new InMemoryPipelineStore();
+        // 历史数据里可能残留 pipeline_id / current_stage —— 个人任务一律忽略
+        store.Save(new PipelineProjectSnapshot(
+            "SP-M1", "manual", "test_douyin", "scout_ingest",
+            PipelineStageStatus.Pending, "个人任务", "personal"));
+        return (new PipelineOrchestrator(
+            store, catalog, [new FakeStageExecutor("scout_ingest")],
+            LoggerFactoryHolder.Create<PipelineOrchestrator>()), store);
+    }
+
+    [Fact]
+    public void GetState_ReturnsNoStages_AndNoRecipeError()
+    {
+        var (orchestrator, _) = Create();
+
+        var state = orchestrator.GetState("SP-M1");
+
+        Assert.Empty(state.Stages);
+        Assert.Equal(0, state.StageTotal);
+        Assert.Null(state.PipelineId);
+        Assert.Null(state.Error); // 不能报「未匹配到工作流配方」
+        Assert.False(state.CanAdvance);
+        Assert.False(state.CanApprove);
+    }
+
+    [Fact]
+    public async Task WorkflowActions_AreRejected_WithReadableMessage()
+    {
+        var (orchestrator, _) = Create();
+
+        var advance = await Assert.ThrowsAsync<Wizstar.Contracts.ApiException>(
+            () => orchestrator.AdvanceAsync("SP-M1"));
+        Assert.Contains("不走系统工作流", advance.Message);
+
+        var pause = Assert.Throws<Wizstar.Contracts.ApiException>(() => orchestrator.Pause("SP-M1", null));
+        Assert.Contains("不走系统工作流", pause.Message);
+    }
+
+    [Fact]
+    public void Cancel_ClosesPersonalTask_WithoutRecipe()
+    {
+        var (orchestrator, store) = Create();
+
+        var state = orchestrator.Cancel("SP-M1", "不做了");
+
+        Assert.Equal(PipelineStageStatus.Cancelled, state.StageStatus);
+        Assert.Equal(PipelineStageStatus.Cancelled, store.Find("SP-M1")!.StageStatus);
+    }
+}
+
 public class PipelineAutoGateTests
 {
     private const string AutoGateFlow = """

@@ -83,7 +83,7 @@ public sealed class AgentMcpPolicyStore(string filePath, ILogger<AgentMcpPolicyS
                 return true;
             }
 
-            return tools.Any(name => string.Equals(name, toolName, StringComparison.Ordinal));
+            return Tools.ToolRegistry.MatchesPatternList(tools, toolName);
         }
     }
 

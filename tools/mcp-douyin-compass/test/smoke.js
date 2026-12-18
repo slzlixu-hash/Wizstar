@@ -193,12 +193,21 @@ async function main() {
       assert.strictEqual(env.data.probe.connected, false, '不得伪造在线');
     });
     const d = await callTool('meta.describe', {}, 11);
-    check('meta.describe 含 Schema 目录与并发限额', () => {
+    check('meta.describe 含 Schema 目录与并发/Top200 限额', () => {
       const env = envelopeOf(d);
       assertEnvelope(env, 'meta.describe');
       assert.strictEqual(env.data.schemas.length, 7);
       assert(env.data.limits && env.data.limits.maxConcurrency >= 1);
+      assert.strictEqual(env.data.limits.maxProductRankPages, 20);
+      assert.strictEqual(env.data.limits.defaultTopLimit, 200);
+      assert.strictEqual(env.data.limits.maxTopLimit, 1000);
       assert.strictEqual(env.data.protocol.protocolVersion, '2025-06-18');
+      for (const toolName of ['get_compass_product_rank', 'get_compass_search_words', 'get_compass_word_products']) {
+        const schema = env.data.schemas.find((s) => s.name === toolName);
+        assert(schema && schema.inputSchema && schema.inputSchema.properties, `${toolName} 缺 properties`);
+        assert.strictEqual(schema.inputSchema.properties.limit.type, 'integer');
+        assert.strictEqual(schema.inputSchema.properties.topLimit.type, 'integer');
+      }
     });
     const o = await callTool('meta.list_operations', { operationIds: [], since: null }, 12);
     check('meta.list_operations 账本接线后返回可对账清单', () => {
@@ -242,6 +251,44 @@ async function main() {
     });
     const p = await callTool('get_compass_product_rank', { rankType: 'x', pages: 999 }, 15);
     check('pages 超限 → 40001', () => assert.strictEqual(envelopeOf(p).error.code, 40001));
+
+    const pRank20 = await callTool('get_compass_product_rank', { rankType: '总榜', pages: 20 }, 16);
+    check('product_rank pages=20 通过校验（离线报 50001）', () => {
+      assert.strictEqual(envelopeOf(pRank20).error.code, 50001);
+    });
+    const pRank21 = await callTool('get_compass_product_rank', { rankType: '总榜', pages: 21 }, 17);
+    check('product_rank pages=21 → 40001', () => assert.strictEqual(envelopeOf(pRank21).error.code, 40001));
+
+    const pWords20 = await callTool('get_compass_search_words', { pages: 20 }, 18);
+    check('search_words pages=20 通过校验（离线报 50001）', () => {
+      assert.strictEqual(envelopeOf(pWords20).error.code, 50001);
+    });
+    const pWords21 = await callTool('get_compass_search_words', { pages: 21 }, 19);
+    check('search_words pages=21 → 40001', () => assert.strictEqual(envelopeOf(pWords21).error.code, 40001));
+
+    const pWp6 = await callTool('get_compass_word_products', { words: ['宠物衣服'], pages: 6 }, 20);
+    check('word_products pages=6 → 40001（上限保持 5）', () => assert.strictEqual(envelopeOf(pWp6).error.code, 40001));
+
+    const badLimits = [
+      { limit: 0 },
+      { limit: -1 },
+      { limit: 1001 },
+      { limit: 1.5 },
+      { limit: 'abc' },
+      { topLimit: 0 },
+      { topLimit: 1001 }
+    ];
+    for (let i = 0; i < badLimits.length; i++) {
+      const badArgs = badLimits[i];
+      const badResp = await callTool('get_compass_product_rank', { rankType: '总榜', ...badArgs }, 21 + i);
+      check(`非法 limit/topLimit ${JSON.stringify(badArgs)} → 40001`, () => {
+        assert.strictEqual(envelopeOf(badResp).error.code, 40001);
+      });
+    }
+    const okLimit = await callTool('get_compass_product_rank', { rankType: '总榜', limit: 200, topLimit: 500 }, 30);
+    check('合法 limit/topLimit 通过校验（离线报 50001）', () => {
+      assert.strictEqual(envelopeOf(okLimit).error.code, 50001);
+    });
 
     // ---- 7. HMAC ----
     const body = rpcBody('tools/list', {}, 90);

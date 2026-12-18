@@ -1,0 +1,44 @@
+{
+  "manifest_version": 3,
+  "name": "Wizstar 1688 采购探针",
+  "version": "1.0.0",
+  "description": "1688 选品与商品采集探针：复用已登录 ego 浏览器会话，通过本机 WS(:5207) 接收指令，不回传 Cookie 明文、不自动绕过滑块。",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "storage",
+    "tabs",
+    "scripting",
+    "alarms",
+    "cookies"
+  ],
+  "optional_permissions": [
+    "debugger"
+  ],
+  "host_permissions": [
+    "https://*.1688.com/*",
+    "https://*.alicdn.com/*",
+    "https://*.taobao.com/*",
+    "http://127.0.0.1:5207/*",
+    "ws://127.0.0.1:5207/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://*.1688.com/*"],
+      "js": ["inject-main.js"],
+      "run_at": "document_start",
+      "all_frames": false,
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://*.1688.com/*"],
+      "js": ["content-isolated.js"],
+      "run_at": "document_start",
+      "all_frames": false,
+      "world": "ISOLATED"
+    }
+  ]
+}

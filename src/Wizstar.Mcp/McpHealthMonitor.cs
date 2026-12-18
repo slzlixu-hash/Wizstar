@@ -72,7 +72,7 @@ public sealed class McpHealthMonitor(
                 continue;
             }
 
-            var client = catalog.CreateClient(snapshot.Id);
+            var client = catalog.GetSharedClient(snapshot.Id);
             var healthy = await client.HealthProbeAsync(ct).ConfigureAwait(false);
 
             if (healthy)

@@ -1,71 +1,74 @@
 /* ==========================================================================
    AgentWorkBench · 设计令牌 / 基础样式
-   深色科技风：近黑蓝底 + 青蓝主色 + 玻璃卡片。所有页面共用。
+   浅色扁平风（对齐 WorkBuddy 配色）：白底 + 腾讯蓝主色 + 细边框 + 无阴影。
+   所有页面共用；语义变量名保持与旧版一致，页面无需大面积改代码。
    ========================================================================== */
 
 :root {
   /* 底色 */
-  --bg: #060a13;
-  --bg-elevated: #0a1120;
-  --bg-sidebar: #070c17;
-  --bg-titlebar: #070c17;
-  --bg-input: rgba(8, 14, 26, 0.78);
+  --bg: #f8f8f8;
+  --bg-elevated: #ffffff;
+  --bg-sidebar: #fafafa;
+  --bg-titlebar: #fafafa;
+  --bg-input: #ffffff;
 
-  /* 卡片 */
-  --card-from: rgba(21, 31, 54, 0.92);
-  --card-to: rgba(13, 21, 38, 0.94);
-  --card-border: rgba(124, 160, 214, 0.15);
-  --card-border-strong: rgba(124, 160, 214, 0.28);
-  --panel: rgba(12, 19, 34, 0.92);
+  /* 卡片（扁平：白底 + 细边框 + 无阴影） */
+  --card-from: #ffffff;
+  --card-to: #ffffff;
+  --card-border: rgba(0, 0, 0, 0.08);
+  --card-border-strong: rgba(0, 0, 0, 0.14);
+  --panel: #ffffff;
 
-  /* 文字 */
-  --text-1: #e8eefb;
-  --text-2: #9db0ca;
-  --text-3: #6b7f9e;
-  --text-invert: #04121c;
+  /* 文字层级：主 16:1 / 次 6.9:1 / 辅 4.9:1（信息性文字全部 ≥ WCAG AA 4.5:1）
+     text-4 仅用于纯装饰（占位、禁用、图标底纹），不承载需阅读的信息 */
+  --text-1: #1f1f1f;
+  --text-2: rgba(0, 0, 0, 0.66);
+  --text-3: rgba(0, 0, 0, 0.56);
+  --text-4: rgba(0, 0, 0, 0.38);
+  --text-invert: #ffffff;
 
-  /* 主色 */
-  --cyan: #22d3ee;
-  --cyan-bright: #67e8f9;
-  --cyan-soft: rgba(34, 211, 238, 0.12);
-  --blue: #3b82f6;
-  --blue-bright: #60a5fa;
+  /* 主色（WorkBuddy 浅色系） */
+  --cyan: #2972f4;
+  --cyan-bright: #2972f4;
+  --cyan-soft: rgba(41, 114, 244, 0.08);
+  --blue: #2972f4;
+  --blue-bright: #3a80e8;
   --indigo: #6366f1;
-  --violet: #a78bfa;
-  --green: #34d399;
-  --amber: #fbbf24;
-  --rose: #fb7185;
-  --slate: #94a3b8;
+  --violet: #8b5cf6;
+  --green: #16a34a;
+  --amber: #d97706;
+  --rose: #e11d48;
+  --slate: #64748b;
 
-  /* 语义色（浅色文字） */
-  --green-text: #6ee7b7;
-  --cyan-text: #7dd3fc;
-  --violet-text: #c4b5fd;
-  --amber-text: #fcd34d;
-  --rose-text: #fda4af;
+  /* 语义色（浅色底上的可读文字色） */
+  --green-text: #15803d;
+  --cyan-text: #1d5fd4;
+  --violet-text: #7c3aed;
+  --amber-text: #b45309;
+  --rose-text: #be123c;
 
   /* 边框 / 分割 */
-  --line: rgba(124, 160, 214, 0.14);
-  --line-soft: rgba(124, 160, 214, 0.09);
-  --line-strong: rgba(124, 160, 214, 0.3);
+  --line: rgba(0, 0, 0, 0.08);
+  --line-soft: rgba(0, 0, 0, 0.05);
+  --line-strong: rgba(0, 0, 0, 0.16);
 
-  /* 圆角 */
-  --radius-xl: 18px;
-  --radius-lg: 14px;
-  --radius-md: 10px;
-  --radius-sm: 8px;
+  /* 圆角（扁平克制） */
+  --radius-xl: 12px;
+  --radius-lg: 10px;
+  --radius-md: 8px;
+  --radius-sm: 6px;
   --radius-pill: 999px;
 
-  /* 阴影 / 光晕 */
-  --shadow-card: 0 22px 48px -32px rgba(0, 0, 0, 0.95), inset 0 1px 0 rgba(255, 255, 255, 0.035);
-  --shadow-pop: 0 24px 60px -24px rgba(0, 0, 0, 0.95);
-  --glow-cyan: 0 0 24px rgba(34, 211, 238, 0.18);
-  --glow-cyan-strong: 0 0 34px rgba(34, 211, 238, 0.3);
+  /* 阴影 / 光晕：扁平化后仅弹层保留轻微投影 */
+  --shadow-card: none;
+  --shadow-pop: 0 6px 24px -8px rgba(0, 0, 0, 0.12);
+  --glow-cyan: none;
+  --glow-cyan-strong: none;
 
   /* 尺寸 */
-  --sidebar-width: 236px;
+  --sidebar-width: 68px;
   --titlebar-height: 36px;
-  --page-pad-x: 32px;
+  --page-pad-x: 24px;
 
   /* 字体 */
   --font-sans: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB",
@@ -75,7 +78,55 @@
 
   /* 动效 */
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
-  --dur: 0.2s;
+  --dur: 0.16s;
+
+  /* ---- 系统性令牌（UI Design System）：全部新增，旧变量名保持不变 ---- */
+
+  /* 8pt 基准间距（Apple HIG / Material 3） */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* 语义表面：扁平风用「底色阶差」代替阴影建立层次 */
+  --surface: #ffffff;
+  --surface-sunken: #f8f8f8;
+  --surface-hover: #f2f5fc;
+  --surface-active: #e9f0ff;
+  --surface-selected: rgba(41, 114, 244, 0.10);
+
+  /* 字体层级（最多 3 层：标题 / 正文 / 标签），中文 B 端克制字号 */
+  --type-display: 22px;
+  --type-title: 16px;
+  --type-body: 13px;
+  --type-label: 12px;
+  --type-caption: 11.5px;
+  --lh-tight: 1.3;
+  --lh-body: 1.6;
+  --lh-label: 1.45;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+
+  /* 动效分级（Material Motion） */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-decelerate: cubic-bezier(0, 0, 0.2, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --dur-1: 100ms;
+  --dur-2: 160ms;
+  --dur-3: 240ms;
+  --dur-4: 320ms;
+
+  /* 焦点环：无障碍必须，键盘可见、鼠标不打扰 */
+  --focus-ring: 0 0 0 3px rgba(41, 114, 244, 0.28);
+  --focus-ring-strong: 0 0 0 2px #ffffff, 0 0 0 4px rgba(41, 114, 244, 0.55);
 }
 
 /* ---------- reset ---------- */
@@ -99,19 +150,6 @@ body {
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   overflow: hidden;
-}
-
-/* 全局背景：极光渐变 + 细网格，比纯色更有层次 */
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  background:
-    radial-gradient(1100px 520px at 12% -12%, rgba(34, 211, 238, 0.09), transparent 60%),
-    radial-gradient(900px 520px at 92% 0%, rgba(99, 102, 241, 0.11), transparent 62%),
-    radial-gradient(800px 500px at 50% 110%, rgba(59, 130, 246, 0.07), transparent 60%);
-  z-index: 0;
 }
 
 h1, h2, h3, h4, p {
@@ -151,14 +189,14 @@ textarea {
 }
 
 ::selection {
-  background: rgba(34, 211, 238, 0.3);
-  color: #fff;
+  background: rgba(41, 114, 244, 0.18);
+  color: #1f1f1f;
 }
 
-/* ---------- 滚动条 ---------- */
+/* ---------- 滚动条（扁平细条） ---------- */
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
@@ -166,19 +204,92 @@ textarea {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(124, 160, 214, 0.2);
+  background: rgba(0, 0, 0, 0.14);
   border: 2px solid transparent;
   background-clip: padding-box;
   border-radius: 99px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(124, 160, 214, 0.38);
+  background: rgba(0, 0, 0, 0.24);
   background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-corner {
   background: transparent;
+}
+
+/* ---------- 全局无障碍：键盘焦点环 ----------
+   :focus-visible 只在键盘导航时出现，鼠标点击不会留下蓝框。
+   表单控件已有专门的 :focus 环，此处用 :not() 排除以免互相覆盖。 */
+:is(a, button, [tabindex], [role="button"]):focus-visible,
+input:not(.input):focus-visible,
+select:not(.select):focus-visible,
+textarea:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+:is(a, button, [role="button"]):focus-visible:active {
+  box-shadow: var(--focus-ring-strong);
+}
+
+/* 表单：焦点态统一为主色描边 + 外圈光环，扁平但清晰 */
+.input:focus,
+.select:focus,
+textarea:focus {
+  border-color: var(--cyan);
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
+
+/* 表格 / 数字统一等宽数字，纵向对齐（Pinterest 级细节） */
+:where(table, .num, .mono, .stat-value, .cmd-pager, .cmd-scout-task-time) {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 加载骨架屏 ---------- */
+@keyframes wb-skeleton {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+.skeleton {
+  display: block;
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.06);
+  animation: wb-skeleton 1.4s var(--ease-standard) infinite;
+}
+
+.skeleton-line {
+  height: 12px;
+  margin-bottom: var(--space-2);
+}
+
+.skeleton-line:last-child { width: 62%; }
+
+/* ---------- 交错淡入（stagger） ---------- */
+.stagger > * {
+  animation: wb-fade-up var(--dur-4) var(--ease-decelerate) both;
+}
+.stagger > *:nth-child(1) { animation-delay: 0ms; }
+.stagger > *:nth-child(2) { animation-delay: 40ms; }
+.stagger > *:nth-child(3) { animation-delay: 80ms; }
+.stagger > *:nth-child(4) { animation-delay: 120ms; }
+.stagger > *:nth-child(5) { animation-delay: 160ms; }
+.stagger > *:nth-child(6) { animation-delay: 200ms; }
+.stagger > *:nth-child(n + 7) { animation-delay: 240ms; }
+
+/* ---------- 尊重系统「减少动态效果」 ---------- */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* ---------- 通用工具类 ---------- */
@@ -273,7 +384,7 @@ textarea {
 @keyframes wb-fade-up {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
@@ -310,7 +421,7 @@ textarea {
 }
 
 .anim-up {
-  animation: wb-fade-up 0.5s var(--ease) both;
+  animation: wb-fade-up 0.4s var(--ease) both;
 }
 
 /* ---------- 拖拽区域 ---------- */

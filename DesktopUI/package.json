@@ -1,0 +1,20 @@
+{
+  "name": "desktopui",
+  "productName": "DesktopUI",
+  "version": "2.6.0",
+  "private": true,
+  "description": "MAF Commerce OS · DesktopUI（Electron，多平台多店铺智能运营桌面工作台）",
+  "main": "electron/main.js",
+  "author": "Wizstar",
+  "license": "MIT",
+  "scripts": {
+    "start": "node scripts/start.js",
+    "dev": "node scripts/start.js"
+  },
+  "devDependencies": {
+    "electron": "45.2.3"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

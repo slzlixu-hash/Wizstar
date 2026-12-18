@@ -121,9 +121,15 @@ public sealed record ActivityItem(
     string Text,
     DateTimeOffset At);
 
-/// <summary>新建任务入参：工作流必填（决定 recipe 与首工序）。</summary>
+/// <summary>新建任务入参：工作流必填，支持按工序切片组合与来源动态参数。</summary>
 public sealed record CreateProductTaskRequest(
     string? Title,
     string? PipelineId,
     string? Category,
-    string? BatchId);
+    string? BatchId,
+    string? TaskOrigin = "assigned",
+    IReadOnlyList<string>? SelectedStages = null,
+    string? ParentProjectNo = null,
+    JsonElement? TaskParams = null,
+    string? TaskPrompt = null,
+    bool AutoEnqueue = true);

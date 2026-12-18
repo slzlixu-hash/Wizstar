@@ -11,7 +11,7 @@ stages:
   - code: scout_ingest
     name: 货盘同步落库
     type: auto
-    agent: selection
+    agent: scout
     skill: jushuitan_sync_skill
     next: qualification_gate
 

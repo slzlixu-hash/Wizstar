@@ -1,0 +1,35 @@
+{
+  "scout": {
+    "mcp-douyin-compass": [
+      "get_compass_categories",
+      "get_compass_product_rank",
+      "get_compass_search_words",
+      "get_compass_word_products",
+      "meta.describe",
+      "meta.health",
+      "meta.list_operations"
+    ]
+  },
+  "commander": {
+    "mcp-douyin-compass": [],
+    "mcp-1688": [],
+    "mcp-weixin-shop": []
+  },
+  "publisher": {
+    "mcp-weixin-shop": [
+      "get_product_detail",
+      "get_publish_status",
+      "list_drafts",
+      "meta.describe",
+      "meta.health",
+      "meta.list_operations",
+      "publish_product",
+      "save_product_draft",
+      "search_products",
+      "shop.*",
+      "unpublish_product",
+      "update_price_stock",
+      "upload_media"
+    ]
+  }
+}

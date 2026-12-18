@@ -6,13 +6,13 @@ pipeline_id: douyin_compass_flow
 name: 抖音罗盘爆款截流标准流
 enabled: true
 trigger_source: douyin_compass
-description: 罗盘选品 → 1688 寻源核价 → 资格/毛利人工审核 → 改图生视频 → 正式上架
+description: 罗盘选品 → 1688 寻源核价 → 资格/毛利人工审核 → 内容工坊改图生视频 → 推送店铺草稿箱
 stages:
   - code: scout_ingest
     name: 选品落库
     type: auto
-    agent: selection
-    skill: compass_fetch_skill
+    agent: scout
+    skill: compass-nine-rank-sop
     next: sourcing_1688
 
   - code: sourcing_1688
@@ -36,12 +36,20 @@ stages:
     agent: creative
     skill: media_enrich_skill
     panel: media_compare
+    next: push_shop_draft
+
+  - code: push_shop_draft
+    name: 推送店铺草稿箱
+    type: auto
+    agent: publisher
+    skill: shop_draft_skill
+    mode: listing_0
     next: publish_online
 
   - code: publish_online
-    name: 正式上架
+    name: 草稿核验与上架
     type: auto
     agent: publisher
     skill: shop_publish_skill
-    mode: direct_publish
+    mode: draft_box
     next: null

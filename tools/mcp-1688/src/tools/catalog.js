@@ -43,6 +43,9 @@ function healthSnapshot(ctx) {
     uptimeMs: s.uptimeMs ?? 0,
     startedAt: s.startedAt ? new Date(s.startedAt).toISOString() : null,
     mode: s.adapterMode || 'unknown',
+    transport: s.transport || 'unknown',
+    effectiveTransport: s.effectiveTransport || 'unknown',
+    extension: s.extension ?? null,
     ledger: { entries: s.ledgerCount ?? 0, retentionDays: s.retentionDays ?? 30 },
     credentials: { cachedShops: s.credentialCount ?? 0 },
     browser: s.browserBusy ? 'busy' : 'idle',
@@ -109,7 +112,8 @@ export const TOOLS = [
     name: 'get_offer',
     tier: 'semantic',
     risk: RISK.READ,
-    description: '获取单个 1688 商品的详情：标题、价格区间、起订量、供应商、SKU 属性与 SKU 列表。只读操作，可直接调用。',
+    description:
+      '获取单个 1688 商品的完整详情：标题、价格区间、主图、详情图、描述、视频、起订量、运费、发货地、供应商认证与标签、SKU 属性与完整 SKU 列表。只读操作，可直接调用。',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -152,7 +156,7 @@ export const TOOLS = [
       let firstError = null;
       for (const offerId of a.offerIds) {
         try {
-          const o = await ctx.adapters.getOffer({ offerId });
+          const o = await ctx.adapters.getOffer({ offerId, useCache: true });
           rows.push({
             offerId: String(offerId),
             title: o.title,
@@ -161,8 +165,8 @@ export const TOOLS = [
             ...(want.has('location') ? { location: o.location } : {}),
             ...(want.has('sales') ? { sales30d: o.demand?.orderCount ?? null, salesText: o.demand?.orderCountText ?? null } : {}),
             ...(want.has('repurchase') ? { repurchaseRate: o.demand?.repurchaseRate ?? null } : {}),
-            ...(want.has('verified') ? { verified: o.verified } : {}),
-            tags: o.tags || [],
+            ...(want.has('verified') ? { verified: o.verified ?? o.supplier?.verified ?? null } : {}),
+            tags: o.tags ?? o.supplier?.tags ?? [],
           });
         } catch (e) {
           firstError = firstError || e;
@@ -213,7 +217,8 @@ export const TOOLS = [
         limit: { type: 'integer', minimum: 1, maximum: 20, description: '返回命中数上限，默认 10' },
         allowUnknownMetrics: {
           type: 'boolean',
-          description: '上游缺少某项服务指标时是否放行（默认 false：按未通过处理并给出 metric_unavailable 原因）',
+          description:
+            '上游缺少某项服务指标时是否放行（mock 模式默认 false 严格淘汰；real 模式默认 true，对平台未披露的可选服务分放行并记录到 unknownMetrics，显式传 false 可强制严格校验）',
         },
       },
     },
@@ -225,25 +230,26 @@ export const TOOLS = [
         });
       }
       if (!a.keywords && !a.offerIds) {
-        // 没给候选范围时，直接在服务端候选池（例如默认搜索页）上过滤，MAF 只需传筛选条件
+        // 没给候选范围时，直接在服务端候选池（例如默认搜索页/会话缓存）上过滤，MAF 只需传筛选条件
         ctx.log?.info?.('[mcp-1688] filter_suppliers 未指定 keywords/offerIds，使用服务端候选池', { limit: a.limit ?? 10 });
       }
       const filters = resolveFilters({ preset: a.preset, filters: a.filters });
       const limit = a.limit ?? 10;
+      const allowUnknownMetrics = a.allowUnknownMetrics ?? (ctx.adapters.mode === 'real');
       const candidates = await ctx.adapters.listSupplierCandidates({
         keywords: a.keywords,
         offerIds: a.offerIds,
         limit,
       });
       const result = applyFilters(candidates, filters, {
-        allowUnknownMetrics: a.allowUnknownMetrics === true,
+        allowUnknownMetrics,
         limit,
       });
       return {
         ...result,
         preset: a.preset ?? null,
         scope: { keywords: a.keywords ?? null, offerIds: a.offerIds ?? null },
-        allowUnknownMetrics: a.allowUnknownMetrics === true,
+        allowUnknownMetrics,
         source: ctx.adapters.mode,
       };
     },
@@ -498,6 +504,23 @@ export const TOOLS = [
     },
     async invoke({ args, ctx }) {
       return ctx.adapters.getSupplierProfile({ offerId: clean(args).offerId });
+    },
+  },
+  {
+    name: '1688.session.check_login',
+    tier: 'generic',
+    risk: RISK.READ,
+    description: '只读探活：检查当前 1688 Chrome Profile 与 www.1688.com 登录态（不访问 s.1688.com，不输出 Cookie 明文）。',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        probeOnline: { type: 'boolean', description: '是否访问 https://www.1688.com/ 在线验证，默认 true' },
+      },
+    },
+    async invoke({ args, ctx }) {
+      const a = clean(args);
+      return ctx.adapters.checkLogin({ probeOnline: a.probeOnline ?? true });
     },
   },
   {

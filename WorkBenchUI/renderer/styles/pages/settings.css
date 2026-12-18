@@ -52,7 +52,7 @@
   bottom: -1px;
   height: 2px;
   border-radius: 2px;
-  background: linear-gradient(90deg, var(--cyan), var(--blue));
+  background: none;
   opacity: 0;
   transform: scaleX(0.6);
   transition: opacity var(--dur) var(--ease), transform var(--dur) var(--ease);
@@ -66,7 +66,7 @@
 .set-tab.active::after {
   opacity: 1;
   transform: scaleX(1);
-  box-shadow: 0 0 14px rgba(34, 211, 238, 0.65);
+  box-shadow: none;
 }
 
 .set-tab:focus-visible {
@@ -119,14 +119,14 @@
   font-weight: 700;
   line-height: 1.3;
   letter-spacing: 0.005em;
-  color: #f2f7ff;
+  color: #334155;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
 .set-provider-seed {
   font-weight: 700;
-  color: #f2f7ff;
+  color: #334155;
 }
 
 /* 右侧标签组：内置标签 + 已启用状态标签，平排。 */
@@ -211,10 +211,10 @@
   align-items: center;
   height: 27px;
   padding: 0 10px;
-  border: 1px solid rgba(124, 160, 214, 0.12);
+  border: 1px solid rgba(0,0,0,0.066);
   border-radius: 7px;
-  background: rgba(148, 163, 184, 0.14);
-  color: #dbe6f7;
+  background: rgba(0,0,0,0.084);
+  color: #334155;
   font-family: var(--font-sans);
   font-size: 12.5px;
   line-height: 1;
@@ -238,13 +238,13 @@
 }
 
 .set-btn-quiet {
-  color: #93c5fd;
+  color: #1d5fd4;
   border: 1px solid rgba(59, 130, 246, 0.3);
   background: rgba(59, 130, 246, 0.06);
 }
 
 .set-btn-quiet:hover {
-  color: #bfdbfe;
+  color: #1d5fd4;
   border-color: rgba(59, 130, 246, 0.5);
   background: rgba(59, 130, 246, 0.12);
 }
@@ -259,8 +259,8 @@
   height: 100%;
   min-height: 320px;
   padding: 24px;
-  border: 1px dashed rgba(124, 160, 214, 0.32);
-  background: rgba(148, 163, 184, 0.035);
+  border: 1px dashed rgba(0,0,0,0.176);
+  background: rgba(0,0,0,0.03);
   border-radius: var(--radius-xl);
   color: var(--text-2);
   font-family: var(--font-sans);
@@ -271,9 +271,9 @@
 .set-add-card:hover,
 .set-add-card:focus-visible {
   outline: none;
-  border-color: rgba(34, 211, 238, 0.55);
-  background: rgba(34, 211, 238, 0.04);
-  box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.08) inset;
+  border-color: rgba(41,114,244,0.55);
+  background: rgba(41,114,244,0.04);
+  box-shadow: none;
 }
 
 .set-add-plus {
@@ -321,7 +321,7 @@
   padding: 20px 20px 17px;
   border: 1px solid var(--card-border);
   border-radius: 16px;
-  background: linear-gradient(160deg, var(--card-from), var(--card-to));
+  background: none;
   box-shadow: var(--shadow-card);
   overflow: hidden;
 }
@@ -331,7 +331,7 @@
   position: absolute;
   inset: 0 0 auto;
   height: 2px;
-  background: linear-gradient(90deg, var(--risk), transparent 78%);
+  background: none;
   opacity: 0.85;
 }
 
@@ -432,7 +432,7 @@
 }
 
 .set-note strong {
-  color: #fde68a;
+  color: #b45309;
   font-weight: 600;
 }
 
@@ -639,9 +639,9 @@
   align-items: center;
   gap: 10px;
   padding: 8px 10px 8px 13px;
-  border: 1px solid rgba(124, 160, 214, 0.14);
+  border: 1px solid rgba(0,0,0,0.077);
   border-radius: 9px;
-  background: rgba(9, 15, 28, 0.55);
+  background: rgba(255,255,255,1);
 }
 
 .set-model-name {
@@ -683,13 +683,13 @@
 .set-model-del:hover,
 .set-model-del:focus-visible {
   outline: none;
-  color: #fda4af;
+  color: #be123c;
   background: rgba(244, 63, 94, 0.14);
 }
 
 .set-model-empty {
   padding: 18px;
-  border: 1px dashed rgba(124, 160, 214, 0.22);
+  border: 1px dashed rgba(0,0,0,0.121);
   border-radius: 9px;
   text-align: center;
   font-size: 12px;

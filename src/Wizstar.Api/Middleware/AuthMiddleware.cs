@@ -63,7 +63,9 @@ public sealed class AuthMiddleware(
 
     private static bool IsOpenPath(PathString path) =>
         path.StartsWithSegments("/api/auth/login", StringComparison.OrdinalIgnoreCase)
-        || path.StartsWithSegments("/api/health", StringComparison.OrdinalIgnoreCase);
+        || path.StartsWithSegments("/api/health", StringComparison.OrdinalIgnoreCase)
+        // 本机内部 API：端点侧强制校验回环 IP + X-Wizstar-Internal 头，不走用户登录态
+        || path.StartsWithSegments("/api/internal", StringComparison.OrdinalIgnoreCase);
 
     private static string? ReadBearerToken(HttpContext context)
     {

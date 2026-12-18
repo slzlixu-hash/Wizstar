@@ -29,7 +29,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="operation_id")]           
+           [SugarColumn(ColumnName="operation_id", Length=128)]           
            public string OperationId {get;set;}
 
            /// <summary>
@@ -37,7 +37,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="server_id")]           
+           [SugarColumn(ColumnName="server_id", Length=64)]           
            public string ServerId {get;set;}
 
            /// <summary>
@@ -45,7 +45,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="tool_name")]           
+           [SugarColumn(ColumnName="tool_name", Length=128)]           
            public string ToolName {get;set;}
 
            /// <summary>
@@ -53,7 +53,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="agent_key")]           
+           [SugarColumn(ColumnName="agent_key", Length=32)]           
            public string AgentKey {get;set;}
 
            /// <summary>
@@ -61,7 +61,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="project_id")]           
+           [SugarColumn(ColumnName="project_id", IsNullable=true)]           
            public long? ProjectId {get;set;}
 
            /// <summary>
@@ -69,7 +69,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:dry_run
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="mode")]           
+           [SugarColumn(ColumnName="mode", Length=16)]           
            public string Mode {get;set;}
 
            /// <summary>
@@ -77,7 +77,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:read
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="risk_level")]           
+           [SugarColumn(ColumnName="risk_level", Length=16)]           
            public string RiskLevel {get;set;}
 
            /// <summary>
@@ -85,7 +85,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(IsJson=true)]           
+           [SugarColumn(ColumnName="args_json", ColumnDataType="json", IsNullable=true)]           
            public string ArgsJson {get;set;} // JSON 文本
 
            /// <summary>
@@ -93,7 +93,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="args_digest")]           
+           [SugarColumn(ColumnName="args_digest", Length=64)]           
            public string ArgsDigest {get;set;}
 
            /// <summary>
@@ -101,7 +101,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:False
            /// </summary>
-           [SugarColumn(ColumnName="status")]           
+           [SugarColumn(ColumnName="status", Length=32)]           
            public string Status {get;set;}
 
            /// <summary>
@@ -109,7 +109,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="approved_by")]           
+           [SugarColumn(ColumnName="approved_by", Length=64, IsNullable=true)]           
            public string ApprovedBy {get;set;}
 
            /// <summary>
@@ -117,7 +117,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="approved_at")]           
+           [SugarColumn(ColumnName="approved_at", IsNullable=true)]           
            public DateTime? ApprovedAt {get;set;}
 
            /// <summary>
@@ -125,7 +125,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="response_envelope_json")]           
+           [SugarColumn(ColumnName="response_envelope_json", ColumnDataType="longtext", IsNullable=true)]           
            public string ResponseEnvelopeJson {get;set;}
 
            /// <summary>
@@ -133,7 +133,7 @@ namespace Wizstar.Data.Entities.Business
            /// Default:
            /// Nullable:True
            /// </summary>
-           [SugarColumn(ColumnName="elapsed_ms")]           
+           [SugarColumn(ColumnName="elapsed_ms", IsNullable=true)]           
            public int? ElapsedMs {get;set;}
 
            /// <summary>
